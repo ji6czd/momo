@@ -1,5 +1,6 @@
 [package]
 name = "momors-wasm"
+publish = false
 description = "WebAssembly bindings for the momors Japanese Braille engine."
 version.workspace = true
 edition.workspace = true

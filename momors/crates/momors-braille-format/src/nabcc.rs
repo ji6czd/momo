@@ -29,7 +29,7 @@ static BRAILLE_TO_NABCC: &[u8] =
 /// Unicode 点字文字を NABCC ASCII バイトに変換する。
 ///
 /// U+2800..=U+28FF の範囲外、または未定義のドットパターンはスペース（b' '）を返す。
-pub(crate) fn braille_to_nabcc(c: char, case: NabccCase) -> u8 {
+pub fn braille_to_nabcc(c: char, case: NabccCase) -> u8 {
     let cp = c as u32;
     if cp < 0x2800 || cp > 0x28FF {
         return b' ';

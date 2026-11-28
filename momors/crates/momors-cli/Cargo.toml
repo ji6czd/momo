@@ -1,5 +1,6 @@
 [package]
 name = "momors-cli"
+publish = false
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -27,5 +28,7 @@ bert = ["dep:momors-bert"]
 [dependencies]
 momors-core.workspace = true
 momors-braille.workspace = true
+momors-braille-format.workspace = true
+momors-braille-document.workspace = true
 momors-bert = { workspace = true, optional = true }
 clap.workspace = true

@@ -1,0 +1,12 @@
+[package]
+name = "momors-braille-document"
+description = "Canonical braille document model (BrailleDocument), page formatting and file I/O: the MOMO editor backend."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+# エディタのバックエンド。正本の形は momo の都合で変わるので公開しない。
+publish = false
+
+[dependencies]
+momors-braille-format.workspace = true

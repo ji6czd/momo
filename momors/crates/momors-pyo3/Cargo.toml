@@ -1,5 +1,6 @@
 [package]
 name = "momors-pyo3"
+publish = false
 version.workspace = true
 edition = "2024"
 authors.workspace = true

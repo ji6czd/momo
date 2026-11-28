@@ -8,11 +8,9 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use clap::{Parser, ValueEnum};
-use momors_braille::{
-    BrailleDocument, BrailleResult, BrailleTranslator, CellEncoding, DocumentConfig,
-    EnglishTranslator, JapaneseTranslator, NabccCase, OutputFormat, PageSeparation, read_bes,
-    read_bet,
-};
+use momors_braille::{BrailleResult, BrailleTranslator, EnglishTranslator, JapaneseTranslator};
+use momors_braille_document::{BrailleDocument, DocumentConfig, OutputFormat, read_bes, read_bet};
+use momors_braille_format::{CellEncoding, NabccCase, PageSeparation};
 use momors_core::{FloatPredictor, PredictionResult, Predictor, PredictorConfig};
 
 #[cfg(feature = "bert")]

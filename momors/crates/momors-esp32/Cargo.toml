@@ -1,5 +1,6 @@
 [package]
 name = "momors-esp32"
+publish = false
 description = "ESP32-P4 (ESP-IDF) firmware: serial-console REPL for the momors Japanese Braille engine."
 version = "0.14.0"
 edition = "2024"

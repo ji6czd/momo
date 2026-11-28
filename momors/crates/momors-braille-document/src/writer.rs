@@ -2,44 +2,23 @@
 //!
 //! - `Mbr`: 論理ドキュメントをそのまま MBR テキストへ（[`BrailleDocument::to_mbr`]）。
 //! - `UnformattedText`: 論理ドキュメントの段落を 1 行ずつ書く（ページ書式なし）。
-//! - `Bes` / `Base` / `BrailleText`: [`render`] で印刷イメージへ導出してから符号化する。
+//! - `Bes` / `Base` / `BrailleText`: [`render`] で印刷イメージへ導出してから、
+//!   [`momors_braille_format`] で符号化する。
 
 use crate::document::{BrailleDocument, ParagraphEntry};
-use crate::formatter::{FormattedDocument, render};
-use crate::nabcc::{NabccCase, braille_to_nabcc};
+use crate::formatter::render;
+use momors_braille_format::{CellEncoding, PageSeparation};
 
 /// 点字のスペース（U+2800）。
 const BLANK: char = '⠀';
-
-/// [`OutputFormat::BrailleText`] / [`OutputFormat::UnformattedText`] のセルの符号化。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum CellEncoding {
-    /// NABCC で ASCII 1 バイトに符号化する。英字のケースは [`NabccCase`] で選ぶ
-    /// （既定は規格どおりの大文字。点字ディスプレイで直接読む用途では小文字）。
-    Nabcc(NabccCase),
-    /// Unicode 点字（U+2800..=U+28FF）のまま UTF-8 で書く。
-    Unicode,
-}
-
-/// [`OutputFormat::BrailleText`] のページの区切り方。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum PageSeparation {
-    /// ページの間にフォームフィード (`\x0C`) だけの行を入れる。
-    FormFeed,
-    /// フォームフィードを使わず、各ページを 1 ページの行数（`lines_per_page`）まで
-    /// 空行で埋める（BASE と同じく最後のページも埋める）。FF を扱えない環境向け。
-    Padding,
-}
 
 /// ドキュメントの出力形式。
 pub enum OutputFormat {
     /// ページごとに区切った点字テキスト。拡張子: `.brf`
     ///
     /// 各セルの符号化は [`CellEncoding`] で、ページの区切り方は [`PageSeparation`] で選ぶ。
-    /// 各行の末尾点字スペース (`⠀` U+2800) は落とす。これにより 1 行が必ず
-    /// `line_width` マス以内になり、プリンタ印刷時に行幅超過で意図しない折返しが
-    /// 入るのを防ぐ。代償として、この出力からは折返し位置（行末スペース）を
-    /// 厳密には再現できない（印刷専用の非可逆形式であり読み戻しもしない）。
+    /// 各行の末尾点字スペース (`⠀` U+2800) は落とす（[`momors_braille_format::write_brf`]）。
+    /// 印刷専用の非可逆形式であり読み戻しもしない。
     BrailleText {
         encoding: CellEncoding,
         separation: PageSeparation,
@@ -68,41 +47,21 @@ impl OutputFormat {
             OutputFormat::BrailleText {
                 encoding,
                 separation,
-            } => write_braille_text(&render(doc), *encoding, *separation),
+            } => momors_braille_format::write_brf(
+                &render(doc).to_print_image(),
+                *encoding,
+                *separation,
+            ),
             OutputFormat::UnformattedText { encoding } => write_unformatted_text(doc, *encoding),
-            OutputFormat::Base => write_base_file(&render(doc)),
-            OutputFormat::Bes => write_bes_file(&render(doc)),
+            OutputFormat::Base => momors_braille_format::write_base(&render(doc).to_print_image()),
+            OutputFormat::Bes => momors_braille_format::write_bes(&render(doc).to_print_image()),
         }
     }
 }
 
-fn write_braille_text(
-    doc: &FormattedDocument,
-    encoding: CellEncoding,
-    separation: PageSeparation,
-) -> Vec<u8> {
-    let lines_per_page = doc.lines_per_page();
-    let mut out: Vec<u8> = Vec::new();
-    for (i, page) in doc.pages().iter().enumerate() {
-        if i > 0 && separation == PageSeparation::FormFeed {
-            out.extend_from_slice(b"\x0C\n");
-        }
-        for line in page.iter() {
-            // 行末の点字スペースを落とす（line_width 超過と印刷時の余分な折返しを防ぐ）。
-            write_cells_line(&mut out, &line.content, encoding);
-        }
-        if separation == PageSeparation::Padding {
-            out.extend(std::iter::repeat_n(
-                b'\n',
-                lines_per_page.saturating_sub(page.len()),
-            ));
-        }
-    }
-    out
-}
-
+/// 段落を 1 行ずつにつなぎ、[`momors_braille_format::encode_lines`] で符号化する。
 fn write_unformatted_text(doc: &BrailleDocument, encoding: CellEncoding) -> Vec<u8> {
-    let mut out: Vec<u8> = Vec::new();
+    let mut lines: Vec<String> = Vec::new();
     // 段落は logical_end のセグメントで終わる。BES の読み込みでは段落の途中に改ページが
     // 入ることがある（Break の前後に段落が分かれる）ので、エントリをまたいでつなぐ。
     let mut line = String::new();
@@ -122,153 +81,21 @@ fn write_unformatted_text(doc: &BrailleDocument, encoding: CellEncoding) -> Vec<
             line.push_str(&seg.content);
             pending = true;
             if seg.logical_end {
-                write_cells_line(&mut out, &line, encoding);
-                line.clear();
+                lines.push(std::mem::take(&mut line));
                 pending = false;
             }
         }
     }
     if pending {
-        write_cells_line(&mut out, &line, encoding);
+        lines.push(line);
     }
-    out
+    momors_braille_format::encode_lines(lines.iter().map(String::as_str), encoding)
 }
-
-/// 1 行分のセルを符号化して LF で終える。行末の点字スペースは落とす。
-fn write_cells_line(out: &mut Vec<u8>, cells: &str, encoding: CellEncoding) {
-    let content = cells.trim_end_matches(BLANK);
-    match encoding {
-        CellEncoding::Nabcc(case) => {
-            out.extend(content.chars().map(|c| braille_to_nabcc(c, case)));
-        }
-        CellEncoding::Unicode => out.extend_from_slice(content.as_bytes()),
-    }
-    out.push(b'\n');
-}
-
-/// BASE 形式。NABCC は大文字固定（JBCC 由来のため小文字の揺れはない）。
-/// ヘッダ: 512 バイト（末尾 8 バイトが "ppppccll"）+ 改行。
-/// ページデータ: 各ページ必ず `lines_per_page` 行（不足は空行で埋める）。
-fn write_base_file(doc: &FormattedDocument) -> Vec<u8> {
-    let page_count = doc.page_count();
-    let line_width = doc.line_width();
-    let lines_per_page = doc.lines_per_page();
-
-    let mut out = String::new();
-
-    let format_info = format!("{:04}{:02}{:02}", page_count, line_width, lines_per_page);
-    out.extend(std::iter::repeat(' ').take(504));
-    out.push_str(&format_info);
-    out.push('\n');
-
-    for page in doc.pages() {
-        for i in 0..lines_per_page {
-            if let Some(line) = page.get(i) {
-                for c in line.content.chars() {
-                    out.push(braille_to_nabcc(c, NabccCase::Upper) as char);
-                }
-            }
-            out.push('\n');
-        }
-    }
-
-    out.into_bytes()
-}
-
-/// BES 形式バイナリ書き出し。
-fn write_bes_file(doc: &FormattedDocument) -> Vec<u8> {
-    let xl = doc.line_width();
-    let yl = doc.lines_per_page();
-    let total_pages = doc.page_count();
-
-    let mut out: Vec<u8> = Vec::new();
-
-    // ── メインヘッダ (512 bytes) ──────────────────────────────
-    let mut header = vec![b' '; 512];
-    header[0..4].copy_from_slice(b"%BET");
-    header[4] = b'4';
-    header[5] = b'0';
-    header[6] = b'0';
-    header[7] = b'%';
-
-    // 作成日付 YYYY/MM/DD（固定値; 実行時日付は依存なしで省略）
-    header[8..18].copy_from_slice(b"2026/01/01");
-
-    // xl エンコード: xl+1 を 2 桁 ASCII
-    let xl_enc = xl + 1;
-    header[0x16] = b'0' + (xl_enc / 10) as u8;
-    header[0x17] = b'0' + (xl_enc % 10) as u8;
-
-    // yl エンコード: そのまま 2 桁 ASCII
-    header[0x18] = b'0' + (yl / 10) as u8;
-    header[0x19] = b'0' + (yl % 10) as u8;
-
-    // 総ページ数エンコード: (total_pages-1) を右詰め 3 桁 ASCII
-    let page_enc = if total_pages > 0 { total_pages - 1 } else { 0 };
-    let s = format!("{:3}", page_enc);
-    header[0x1E..0x21].copy_from_slice(s.as_bytes());
-
-    out.extend_from_slice(&header);
-
-    // ── 拡張ヘッダ (512 bytes) ───────────────────────────────
-    let mut ext = vec![b' '; 512];
-    ext[0] = 0xFF;
-    ext[1] = 0xFF;
-    ext[2] = 0xFF;
-    ext[3] = 0x54; // 'T'
-    out.extend_from_slice(&ext);
-
-    // ── コントロールエリア (最小構成: 0xFF 1 byte) ───────────
-    out.push(0xFF);
-
-    // ── ページデータ ──────────────────────────────────────────
-    for (page_idx, page) in doc.pages().iter().enumerate() {
-        let is_last_page = page_idx + 1 == total_pages;
-        let last_line_idx = page.len().saturating_sub(1);
-
-        let mut page_buf: Vec<u8> = Vec::new();
-        page_buf.push(0xFD); // ページ開始マーカ
-
-        for (line_idx, line) in page.iter().enumerate() {
-            let is_last_line = line_idx == last_line_idx;
-
-            // 点字セルを書き出す（各文字 U+2800+ → 0xA0+pattern）
-            for ch in line.content.chars() {
-                let pattern = (ch as u32).saturating_sub(0x2800) as u8;
-                page_buf.push(0xA0 + pattern);
-            }
-
-            // 行末コード
-            if is_last_page && is_last_line {
-                // ページ末の最終行: 0x0D のみ (FE 省略可)
-                page_buf.push(0x0D);
-            } else if line.logical_end {
-                // 論理行終わり: 0x0D + 0xFE
-                page_buf.push(0x0D);
-                page_buf.push(0xFE);
-            } else {
-                // 物理行のみ終わり (論理行は次行へ継続): 0xFE
-                page_buf.push(0xFE);
-            }
-        }
-
-        // サイズヘッダ (2 bytes little-endian、自身のサイズを含む)
-        let chunk_total = 2 + page_buf.len();
-        out.push((chunk_total & 0xFF) as u8);
-        out.push(((chunk_total >> 8) & 0xFF) as u8);
-        out.extend_from_slice(&page_buf);
-    }
-
-    // ── EOF マーカ ───────────────────────────────────────────
-    out.push(0xFF);
-
-    out
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::document::{DocumentConfig, PageBreak, PageNumberStyle, Segment};
+    use momors_braille_format::NabccCase;
 
     fn config(page_header: bool) -> DocumentConfig {
         DocumentConfig {

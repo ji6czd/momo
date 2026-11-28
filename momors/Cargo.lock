@@ -515,12 +515,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "momors-braille-document"
+version = "0.14.0"
+dependencies = [
+ "momors-braille-format",
+]
+
+[[package]]
+name = "momors-braille-format"
+version = "0.14.0"
+dependencies = [
+ "thiserror",
+]
+
+[[package]]
 name = "momors-cli"
 version = "0.14.0"
 dependencies = [
  "clap",
  "momors-bert",
  "momors-braille",
+ "momors-braille-document",
+ "momors-braille-format",
  "momors-core",
 ]
 
@@ -541,6 +557,8 @@ dependencies = [
  "cbindgen",
  "momors-bert",
  "momors-braille",
+ "momors-braille-document",
+ "momors-braille-format",
  "momors-core",
 ]
 

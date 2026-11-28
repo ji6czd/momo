@@ -9,6 +9,7 @@
 //!   表示行に分割する低レベル関数。`render` 内部や FFI の逐次折返しに使う。
 
 use crate::document::{BrailleDocument, PageBreak, PageNumberStyle, ParagraphEntry};
+use momors_braille_format::{Line, PrintImage};
 
 const BRAILLE_SPACE: char = '⠀'; // U+2800
 const BRAILLE_NUM_PREFIX: char = '⠼';
@@ -98,6 +99,26 @@ impl FormattedDocument {
     /// 1ページあたりの行数（ヘッダ行を含む）。
     pub fn lines_per_page(&self) -> usize {
         self.lines_per_page
+    }
+
+    /// ファイル形式へ書き出すための印刷イメージ（[`momors_braille_format::PrintImage`]）。
+    ///
+    /// ヘッダ行も 1 行の物理行として含める。エディタ側の都合の値（`is_header`・
+    /// `segment_index`・[`PageInfo`]）はファイルに書かれないので落とす。
+    pub fn to_print_image(&self) -> PrintImage {
+        PrintImage {
+            line_width: self.line_width,
+            lines_per_page: self.lines_per_page,
+            pages: self
+                .pages
+                .iter()
+                .map(|page| {
+                    page.iter()
+                        .map(|l| Line::new(l.content.clone(), l.logical_end))
+                        .collect()
+                })
+                .collect(),
+        }
     }
 }
 

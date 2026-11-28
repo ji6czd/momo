@@ -1,5 +1,6 @@
 [package]
 name = "momors-bert"
+publish = false
 description = "BERT (ONNX Runtime) reading predictor plugged into momors-core as a SlotReader."
 version.workspace = true
 edition.workspace = true

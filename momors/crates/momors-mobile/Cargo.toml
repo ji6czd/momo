@@ -1,5 +1,6 @@
 [package]
 name = "momors-mobile"
+publish = false
 description = "Android / iOS (Kotlin / Swift) bindings for the momors Japanese Braille engine, generated with UniFFI."
 version.workspace = true
 edition.workspace = true

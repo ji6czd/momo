@@ -1,5 +1,6 @@
 [package]
 name = "momors-ffi"
+publish = false
 version.workspace = true
 edition.workspace = true
 
@@ -17,6 +18,8 @@ bert = ["dep:momors-bert"]
 [dependencies]
 momors-core    = { workspace = true }
 momors-braille = { workspace = true }
+momors-braille-format = { workspace = true }
+momors-braille-document = { workspace = true }
 momors-bert    = { workspace = true, optional = true }
 
 [build-dependencies]

@@ -3,6 +3,8 @@ resolver = "3"
 members = [
     "crates/momors-core",
     "crates/momors-braille",
+    "crates/momors-braille-format",
+    "crates/momors-braille-document",
     "crates/momors-cli",
     "crates/momors-ffi",
     "crates/momors-pyo3",
@@ -20,6 +22,8 @@ exclude = ["crates/momors-esp32"]
 default-members = [
     "crates/momors-core",
     "crates/momors-braille",
+    "crates/momors-braille-format",
+    "crates/momors-braille-document",
     "crates/momors-cli",
     "crates/momors-ffi",
 ]
@@ -36,4 +40,6 @@ clap = { version = "4", features = ["derive"] }
 byteorder = "1.5"
 momors-core = { path = "crates/momors-core" }
 momors-braille = { path = "crates/momors-braille" }
+momors-braille-format = { path = "crates/momors-braille-format" }
+momors-braille-document = { path = "crates/momors-braille-document" }
 momors-bert = { path = "crates/momors-bert" }

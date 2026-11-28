@@ -1,11 +1,17 @@
 [package]
 name = "momors-braille"
-description = "Japanese braille converter for momors."
-version.workspace = true
+description = "Braille translators: Japanese kana to Japanese braille and back, and English to Unified English Braille (grade 1/2)."
+# 公開するクレートは momo 本体（workspace.package）と独立に版を上げる。中身を変えたときだけ上げる。
+version = "0.14.0"
 edition.workspace = true
 license.workspace = true
 authors.workspace = true
-include = ["src/**", "tables/**"]
+rust-version = "1.94"
+repository = "https://github.com/ji6czd/momo"
+readme = "README.md"
+keywords = ["braille", "japanese", "accessibility", "ueb", "kana"]
+categories = ["accessibility", "text-processing"]
+include = ["/src/**", "/tables/**", "/README.md", "/LICENSE"]
 
 [dependencies]
 thiserror.workspace = true

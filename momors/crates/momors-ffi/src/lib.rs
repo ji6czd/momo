@@ -131,19 +131,19 @@
 
 use std::os::raw::c_int;
 
-use momors_braille::NabccCase;
-use momors_braille::document::{
-    BrailleDocument, DocumentConfig, PageBreak, PageNumberStyle, ParagraphEntry, Segment,
-};
-use momors_braille::formatter::{
-    FormattedDocument, PageInfo, PhysicalLine, RenderedLine, render, wrap_line, wrap_suffix,
-};
-use momors_braille::writer::{CellEncoding, OutputFormat, PageSeparation};
 use momors_braille::{
     BackTransResult, BackTransUnknownCharPolicy, BrailleBackTranslator, BrailleResult,
     BrailleTranslator, EnglishTranslator, JapaneseTranslator, Language, Table, UnknownCharPolicy,
     detect_language, embedded_table, embedded_tables,
 };
+use momors_braille_document::document::{
+    BrailleDocument, DocumentConfig, PageBreak, PageNumberStyle, ParagraphEntry, Segment,
+};
+use momors_braille_document::formatter::{
+    FormattedDocument, PageInfo, PhysicalLine, RenderedLine, render, wrap_line, wrap_suffix,
+};
+use momors_braille_document::writer::OutputFormat;
+use momors_braille_format::{CellEncoding, NabccCase, PageSeparation};
 use momors_core::{PredictionResult, Predictor, PredictorConfig};
 
 // ============================================================
@@ -1040,11 +1040,11 @@ pub extern "C" fn momo_doc_read(
     }
     let slice = unsafe { std::slice::from_raw_parts(bytes, len as usize) };
     let doc = match format {
-        1 => match momors_braille::read_bes(slice) {
+        1 => match momors_braille_document::read_bes(slice) {
             Some(d) => d,
             None => return std::ptr::null_mut(),
         },
-        2 => match momors_braille::read_bet(slice) {
+        2 => match momors_braille_document::read_bet(slice) {
             Some(d) => d,
             None => return std::ptr::null_mut(),
         },

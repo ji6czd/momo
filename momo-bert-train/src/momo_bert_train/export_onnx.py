@@ -9,7 +9,9 @@
 出力 logits [B, T, ラベル数]（float32）。候補への絞り込みと softmax はグラフの外（Rust 側）で行う。
 境界も学習したモデル（step9_finetune --boundary）は、出力 boundary_logits [B, T]（float32。その文字の
 後ろでマスをあける logit）も持つ。Rust はこの出力があればマスあけも BERT で決める。
-int8 版は onnxruntime の動的量子化（重みだけ int8、活性は実行時に量子化）。出力層と、最後の 2 層の
+int8 版は onnxruntime の動的量子化（重みだけ int8、活性は実行時に量子化）。重みは 7 ビット相当
+（reduce_range）にする。8 ビットのままだと VNNI の無い x86-64 で積和が飽和して結果が崩れる
+（export_int8 の注を参照）。出力層と、最後の 2 層の
 FFN 出力（base では 3072→768、large では 4096→1024）は float32 のまま残す。全部を int8 にすると dev が 97.78% → 97.43% に落ちるが、
 これらを残すと 97.77% に戻る（GELU の後の外れ値に弱いのは後ろの層。前の層を残しても戻らない）。
 
@@ -148,11 +150,19 @@ def export_int8(src: Path, dst: Path, num_layers: int, boundary: bool) -> None:
     pre = dst.with_suffix(".pre.onnx")
     # BERT の注意マスクの形は記号的な形推論が通らないので、ONNX 標準の形推論と最適化だけ掛ける
     quant_pre_process(str(src), str(pre), skip_symbolic_shape=True)
+    # reduce_range: 重みを 7 ビット相当（-64〜64）に収める。活性 uint8 × 重み int8 の積和を、VNNI の無い
+    # x86-64（AVX2 / AVX-512 だけの CPU。Cloud Run など）の onnxruntime は VPMADDUBSW で計算し、
+    # 隣り合う 2 つの積の和を int16 に飽和させる。8 ビットの重み（とくに per_channel）では飽和が
+    # 頻繁に起き、読みもマスあけも崩れる（VNNI のある CPU では起きないので、手元の評価では
+    # 見えない）。7 ビットなら 255×64×2 < 32767 で飽和しないので、どの CPU でも同じ結果になる。
+    # 代わりに失うもの（train_joint_frag_unit、学習に使っていない dev の漢字 17854 字、2026-11-29）：
+    # float32 比で 8 ビット −0.045pt（+8 字）、7 ビット −0.090pt（+16 字）。境界の誤りは 66 → 69 → 75。
     quantize_dynamic(
         str(pre),
         str(dst),
         weight_type=QuantType.QInt8,
         per_channel=True,
+        reduce_range=True,
         nodes_to_exclude=int8_excluded(num_layers, boundary),
     )
     pre.unlink()

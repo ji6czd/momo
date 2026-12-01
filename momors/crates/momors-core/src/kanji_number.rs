@@ -23,6 +23,13 @@
 //! 桁の割り当ては dataset_raw_rule.md §5 の注釈と同じ：数字はその数字、位は係数が
 //! 無ければ `1`、続けて次の項までに欠けた位の `0`、何も残らなければ `_`。
 //!
+//! ## 算用数字の直後の万・億・兆
+//!
+//! 算用数字の直後の万・億・兆も仮名を規則で決める（3万 → `マン`、1兆 → `チョー`、
+//! [`big_unit_kana`]）。読みは文字だけで決まるのに、モデルに任せると、データの 兆 が
+//! ほとんど「兆し」「兆候」なので 1兆 → `キザ` になる。後ろのマスあけ（3万 5000）は
+//! 境界モデルに委ねる。算用数字に付く十・百・千（3百・2千）は対象外。
+//!
 //! ## 対象外（`None`＝モデルに任せる）
 //!
 //! - 位（十百千万億兆）を含まない並び（二〇二四・七五三）。
@@ -109,6 +116,13 @@ fn place_exp(c: char) -> Option<i32> {
 
 fn big_unit(c: char) -> Option<&'static BigUnit> {
     BIG_UNITS.iter().find(|b| b.unit == c)
+}
+
+/// 万・億・兆の仮名（万 → マン）。ほかの文字は `None`。
+///
+/// 算用数字の直後の万・億・兆に使う（漢数字ランの中は [`kanji_number_labels`]）。
+pub(crate) fn big_unit_kana(cp: u32) -> Option<&'static str> {
+    char::from_u32(cp).and_then(big_unit).map(|b| b.kana)
 }
 
 /// 1項だけの節の位の仮名。対象外の位（十）は `None`。
@@ -408,6 +422,15 @@ mod tests {
         assert_eq!(number.end, 5);
         assert_eq!(number.labels.join("/"), "2/_/6/00");
         assert!(number.split_after.iter().all(|&s| !s));
+    }
+
+    #[test]
+    fn big_unit_kana_after_arabic_digits() {
+        assert_eq!(big_unit_kana('万' as u32), Some("マン"));
+        assert_eq!(big_unit_kana('億' as u32), Some("オク"));
+        assert_eq!(big_unit_kana('兆' as u32), Some("チョー"));
+        assert_eq!(big_unit_kana('千' as u32), None); // 3千 はモデルに任せる
+        assert_eq!(big_unit_kana('円' as u32), None);
     }
 
     #[test]

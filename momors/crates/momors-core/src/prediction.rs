@@ -20,7 +20,7 @@ use crate::char_type::{CharType, get_char_type};
 use crate::counter::{CounterAction, arabic_run, counter_needs_gate, resolve_multi, resolve_phono};
 use crate::feature::{FeatureKey, FeatureType};
 use crate::featurize::{SourceEntry, compute_source_features, to_source_seq};
-use crate::kanji_number::{kanji_number_labels, reads_as_number};
+use crate::kanji_number::{big_unit_kana, kanji_number_labels, reads_as_number};
 use crate::model::MomoModel;
 use crate::numeric::{
     NumericFallback, convert_japanese_numeric, is_digit_label, is_kun_counter_signal,
@@ -1285,6 +1285,38 @@ impl<M: WeightModel> Predictor<M> {
                 }
 
                 skip_until = run_end + 1;
+                continue;
+            }
+
+            // ============================================================
+            // 算用数字の直後の万・億・兆（kanji_number.rs）
+            //
+            // 読みは文字だけで決まる（3万→マン・1兆→チョー）。モデルに任せると、データの
+            // 兆 がほとんど「兆し」「兆候」なので 1兆→1キザ になる。後ろのマスあけ
+            // （3万 5000）は境界モデルに委ねる。
+            // ============================================================
+            if i > 0
+                && source_seq[i - 1].ctype == CharType::Numeric
+                && let Some(kana) = big_unit_kana(entry.cp)
+            {
+                let split = self.boundary_split(&all_feat_refs[i], &source_seq, i, readings);
+                decided[i] = self.read_class_id(kana);
+                self.emit_label(
+                    entry,
+                    kana,
+                    1.0,
+                    DecisionSource::FallbackNumeric,
+                    &mut result,
+                );
+                parent_src_idx = Some(i);
+                parent_is_bypass = false;
+                parent_is_kanji = false;
+                parent_has_small_kana = false;
+                parent_kana_byte_end = result.kana_text.len();
+                last_fallback.clear();
+                if let Some(split) = split {
+                    result.push_split(entry.orig_idx as usize, split);
+                }
                 continue;
             }
 

@@ -20,6 +20,7 @@ use crate::char_type::{CharType, get_char_type};
 use crate::counter::{CounterAction, arabic_run, counter_needs_gate, resolve_multi, resolve_phono};
 use crate::feature::{FeatureKey, FeatureType};
 use crate::featurize::{SourceEntry, compute_source_features, to_source_seq};
+use crate::kanji_number::{kanji_number_labels, reads_as_number};
 use crate::model::MomoModel;
 use crate::numeric::{
     NumericFallback, convert_japanese_numeric, is_digit_label, is_kun_counter_signal,
@@ -37,7 +38,7 @@ use crate::weight_model::WeightModel;
 const LABEL_CONTINUE: &str = "---";
 
 /// このラベルが付いた文字は、スキップする (ただし NUMERIC は救済)。
-const LABEL_SKIP: &str = "_";
+pub(crate) const LABEL_SKIP: &str = "_";
 
 /// 々 (同の字点) の Unicode コードポイント。
 const CHAR_NOMA: u32 = 0x3005;
@@ -1308,7 +1309,69 @@ impl<M: WeightModel> Predictor<M> {
             decided[i] = Some(pick.cls as u32);
 
             // ============================================================
-            // JAPANESE_NUMERIC ルールベース変換
+            // 漢数字ランの規則（kanji_number.rs）
+            //
+            // ラン先頭のモデル読みが数の読み（数字・セン・ヒャク等）なら、ラン全体を
+            // 位取りの規則で書く（千八百五十二→1852・二千→2セン・三百→300）。
+            // 数か言葉か（八百屋・二十日）はモデル、数の書き方は規則が決める。
+            // 数の内部のマスあけも規則（万・億・兆の後ろだけ：三万五千→3マン 5セン）。
+            // 末尾の切れ目だけ境界モデルに委ねる。
+            // ============================================================
+            if entry.ctype == CharType::JapaneseNumeric
+                && (i == 0 || source_seq[i - 1].ctype != CharType::JapaneseNumeric)
+                && reads_as_number(entry.cp, label)
+                && let Some(number) = kanji_number_labels(&source_seq, i)
+            {
+                let run_end = number.end;
+                let last = run_end - 1;
+                let split = self.boundary_split(&all_feat_refs[last], &source_seq, last, readings);
+                for (k, (&run_label, &split_after)) in
+                    number.labels.iter().zip(&number.split_after).enumerate()
+                {
+                    let idx = i + k;
+                    if run_label == LABEL_SKIP {
+                        decided[idx] = cls_skip;
+                        continue;
+                    }
+                    decided[idx] = self.read_class_id(run_label);
+                    self.emit_label(
+                        &source_seq[idx],
+                        run_label,
+                        1.0,
+                        DecisionSource::FallbackNumeric,
+                        &mut result,
+                    );
+                    if split_after {
+                        result.push_split(
+                            source_seq[idx].orig_idx as usize,
+                            Split {
+                                prob: 1.0,
+                                source: DecisionSource::FallbackNumeric,
+                            },
+                        );
+                    }
+                }
+
+                parent_src_idx = Some(last);
+                parent_is_bypass = false;
+                parent_is_kanji = false;
+                parent_has_small_kana = false;
+                parent_kana_byte_end = result.kana_text.len();
+                last_fallback.clear();
+
+                if let Some(split) = split {
+                    result.push_split(source_seq[last].orig_idx as usize, split);
+                }
+
+                skip_until = run_end;
+                continue;
+            }
+
+            // ============================================================
+            // JAPANESE_NUMERIC ルールベース変換（低自信度の救済）
+            //
+            // 上の漢数字ランの規則が当たらなかった漢数字（位を含まない並び・位取りとして
+            // 読めない並び・モデルが言葉として読んだ並び）だけがここに来る。
             //
             // 助数詞コヒーレンス: 低自信度でも、直後が訓読み助数詞（日→カ・つ→ツ・
             // 人→リ 等）ならば数字化せずモデルの読み（ミッ 等）を信用する。

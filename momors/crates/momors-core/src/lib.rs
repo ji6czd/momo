@@ -46,6 +46,7 @@ mod feature;
 mod featurize;
 mod float_loader;
 mod float_model;
+mod kanji_number;
 mod loader;
 mod model;
 mod name_dict;

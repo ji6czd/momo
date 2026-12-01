@@ -55,31 +55,15 @@ const PLACE_KANA: &[PlaceKana] = &[PlaceKana {
     default: "セン",
 }];
 
-/// 万・億・兆（節の区切りになる大きな位）。後ろに数が続くときはマスをあける。
-struct BigUnit {
-    unit: char,
-    /// 指数（万=4）。区切りが降順に並んでいるかを見る。
-    exp: i32,
-    kana: &'static str,
-}
-
-const BIG_UNITS: &[BigUnit] = &[
-    BigUnit {
-        unit: '万',
-        exp: 4,
-        kana: "マン",
-    },
-    BigUnit {
-        unit: '億',
-        exp: 8,
-        kana: "オク",
-    },
-    BigUnit {
-        unit: '兆',
-        exp: 12,
-        kana: "チョー",
-    },
-];
+/// 万・億・兆（節の区切りになる大きな位）とその仮名。後ろに数が続くときはマスをあける。
+///
+/// 小さい順に並べる。万進なので並び順がそのまま大小で、区切りが降順に並んでいるかは
+/// 添字で見る（[`big_unit`]）。
+///
+/// 京から上は入れない（2026-12-02）。京は 京都・京浜 などの固有名詞の頭の字で、
+/// 「第二京都会館」「第一京浜」のように数字の後ろにも来るため、数か言葉かを
+/// 規則では決められない。規則で決めた部分はデータで直せなくなるので、モデルに任せる。
+const BIG_UNITS: &[(char, &str)] = &[('万', "マン"), ('億', "オク"), ('兆', "チョー")];
 
 /// `_`（読みを割り当てない）と `0` の並び（位に係数があるとき）。添字は 0 の個数。
 const ZEROS: [&str; 4] = [LABEL_SKIP, "0", "00", "000"];
@@ -114,15 +98,19 @@ fn place_exp(c: char) -> Option<i32> {
     })
 }
 
-fn big_unit(c: char) -> Option<&'static BigUnit> {
-    BIG_UNITS.iter().find(|b| b.unit == c)
+/// 大きな位の順位（万=0、億=1、兆=2）と仮名。大きな位でなければ `None`。
+fn big_unit(c: char) -> Option<(usize, &'static str)> {
+    BIG_UNITS
+        .iter()
+        .position(|&(unit, _)| unit == c)
+        .map(|rank| (rank, BIG_UNITS[rank].1))
 }
 
 /// 万・億・兆の仮名（万 → マン）。ほかの文字は `None`。
 ///
 /// 算用数字の直後の万・億・兆に使う（漢数字ランの中は [`kanji_number_labels`]）。
 pub(crate) fn big_unit_kana(cp: u32) -> Option<&'static str> {
-    char::from_u32(cp).and_then(big_unit).map(|b| b.kana)
+    char::from_u32(cp).and_then(big_unit).map(|(_, kana)| kana)
 }
 
 /// 1項だけの節の位の仮名。対象外の位（十）は `None`。
@@ -186,20 +174,20 @@ fn label_chars(chars: &[char]) -> Option<(Vec<&'static str>, Vec<bool>)> {
     let mut labels: Vec<&'static str> = vec![""; chars.len()];
     let mut split_after = vec![false; chars.len()];
     let mut section_start = 0;
-    let mut last_big = i32::MAX;
+    let mut last_rank = usize::MAX;
     for i in 0..=chars.len() {
         let big = chars.get(i).and_then(|&c| big_unit(c));
         if i < chars.len() && big.is_none() {
             continue;
         }
         let section = &chars[section_start..i];
-        if let Some(big) = big {
+        if let Some((rank, kana)) = big {
             // 万億兆は降順で、前に空でない節があること（万一・十万億土を弾く）。
-            if section.is_empty() || big.exp >= last_big {
+            if section.is_empty() || rank >= last_rank {
                 return None;
             }
-            last_big = big.exp;
-            labels[i] = big.kana;
+            last_rank = rank;
+            labels[i] = kana;
             split_after[i] = i + 1 < chars.len();
         }
         label_section(section, &mut labels[section_start..i])?;
@@ -430,6 +418,7 @@ mod tests {
         assert_eq!(big_unit_kana('億' as u32), Some("オク"));
         assert_eq!(big_unit_kana('兆' as u32), Some("チョー"));
         assert_eq!(big_unit_kana('千' as u32), None); // 3千 はモデルに任せる
+        assert_eq!(big_unit_kana('京' as u32), None); // 第2京都会館：数か言葉かはモデル
         assert_eq!(big_unit_kana('円' as u32), None);
     }
 

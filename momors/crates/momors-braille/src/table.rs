@@ -1,7 +1,10 @@
 use crate::{Error, Result};
 use serde::Deserialize;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::LazyLock;
+
+/// 点字スペース（U+2800）。
+const BRAILLE_SPACE: char = '⠀';
 
 // ============================================================
 // クラスパス（ドット区切りの階層クラス名）
@@ -40,6 +43,11 @@ pub(crate) const CLASS_PUNCT_JP: &str = "punct.jp";
 /// `[table.punct.latin]` の構造クラスパス接頭辞。
 pub(crate) const CLASS_PUNCT_LATIN: &str = "punct.latin";
 
+/// 句読点の意味クラスのうち、開き括弧・閉じ括弧（`[table.punct] classes` の語彙）。
+/// 逆変換は、この二つで開閉の対を見分ける。
+pub(crate) const CLASS_OPEN: &str = "open";
+pub(crate) const CLASS_CLOSE: &str = "close";
+
 /// 予約構造クラス名。`[table.punct] classes`（意味クラス）での宣言は不可。
 /// `punct` / `punct.jp` / `punct.latin` は構造から決まるパスなので同様に宣言不可。
 pub(crate) const RESERVED_CLASSES: [&str; 5] =
@@ -49,12 +57,13 @@ pub(crate) const RESERVED_CLASSES: [&str; 5] =
 // TOML デシリアライズ用の中間型
 // ============================================================
 
-/// 句読点エントリ: 文字列だけか、class 付きのインラインテーブルか。
+/// 句読点エントリ: 文字列だけか、class / back 付きのインラインテーブルか。
 /// 前後のスペースはセルには書かず、すべて `[transitions]` でクラス単位に宣言する。
 ///
 /// ```toml
 /// "ー" = "⠒"
 /// "。" = { braille = "⠲", class = "stop" }
+/// "●" = { braille = "⠐⠵", class = "inline", back = false }
 /// ```
 #[derive(Debug, Deserialize)]
 #[serde(untagged, deny_unknown_fields)]
@@ -65,15 +74,22 @@ enum PunctEntry {
         /// この記号自身の分類（例: "stop", "pause"）。省略時は無分類。
         #[serde(default)]
         class: Option<String>,
+        /// 逆変換で点字からこの記号に戻すか。省略時は戻す。
+        #[serde(default)]
+        back: Option<bool>,
     },
 }
 
 impl PunctEntry {
-    /// braille 文字列と（あれば）意味クラス名に分解する。
-    fn split(self) -> (String, Option<String>) {
+    /// braille 文字列・（あれば）意味クラス名・逆変換で戻すかに分解する。
+    fn split(self) -> (String, Option<String>, bool) {
         match self {
-            PunctEntry::Simple(braille) => (braille, None),
-            PunctEntry::WithClass { braille, class } => (braille, class),
+            PunctEntry::Simple(braille) => (braille, None, true),
+            PunctEntry::WithClass {
+                braille,
+                class,
+                back,
+            } => (braille, class, back.unwrap_or(true)),
         }
     }
 }
@@ -85,6 +101,10 @@ pub(crate) struct PunctCell {
     /// この記号のフルクラスパス（例: "punct.jp.stop" / "punct.latin"）。
     /// 構造接頭辞（所属テーブル）＋ 意味クラス（あれば末尾）を `.` で連結したもの。
     pub path: String,
+    /// 逆変換で点字からこの記号に戻すか（TOML の `back`、省略時 true）。
+    /// 同じ点字の記号が重なるときの採らない側や、読みを点字で書いただけのもの
+    /// （丸数字・元号など）は false にする。
+    pub back: bool,
 }
 
 #[derive(Debug, Deserialize, Default)]
@@ -442,6 +462,7 @@ impl Table {
                     PunctCell {
                         braille,
                         path: CLASS_PUNCT_LATIN.to_owned(),
+                        back: true,
                     },
                 )
             })
@@ -503,6 +524,14 @@ impl Table {
         let punct_latin =
             build_punct_cells(CLASS_PUNCT_LATIN, "latin", raw.table.punct.latin, &declared)?;
         let transitions = parse_transitions(raw.transitions, &declared)?;
+        // 逆変換で日本語の文脈ではかなと punct.jp を、英字の文脈ではラテン文字と
+        // punct.latin を一緒に引くので、その範囲で点字が重ならないこと
+        check_back_overlaps(
+            "jp",
+            &punct_jp,
+            &[&raw.table.kana.single, &raw.table.kana.compound],
+        )?;
+        check_back_overlaps("latin", &punct_latin, &[&raw.table.latin])?;
 
         Ok(Self {
             name: raw.metadata.name,
@@ -708,7 +737,7 @@ fn build_punct_cells(
 ) -> Result<HashMap<String, PunctCell>> {
     let mut out = HashMap::with_capacity(map.len());
     for (key, entry) in map {
-        let (braille, class) = entry.split();
+        let (braille, class, back) = entry.split();
         let path = match class {
             None => prefix.to_owned(),
             Some(c) => {
@@ -721,9 +750,71 @@ fn build_punct_cells(
                 format!("{prefix}.{c}")
             }
         };
-        out.insert(key, PunctCell { braille, path });
+        out.insert(
+            key,
+            PunctCell {
+                braille,
+                path,
+                back,
+            },
+        );
     }
     Ok(out)
+}
+
+/// 逆変換で点字から戻す先が一つに決まるかを検証する。
+///
+/// 逆変換は `back` が true の記号を、同じ文脈で読む文字（日本語の記号ならかな、
+/// 英字の記号ならラテン文字）と一緒に引く。同じ点字に戻し先が二つ以上あると決まらないので
+/// エラーにする。採らない記号には `back = false` を付ける。
+///
+/// - 開き括弧と閉じ括弧が一つずつ同じ点字を持つ組（「」＝⠤）は、開いているかどうかで
+///   決まるので許す。
+/// - 点字スペースを含むもの（語境界スペース・全角スペース）は、逆変換ではスペースとして
+///   扱うので除く。
+fn check_back_overlaps(
+    section: &str,
+    punct: &HashMap<String, PunctCell>,
+    letters: &[&HashMap<String, String>],
+) -> Result<()> {
+    let has_space = |b: &str| b.contains(BRAILLE_SPACE);
+    // 点字 → (文字, 意味クラス)。文字の並びはエラーメッセージを決まった順にするため
+    let mut by_braille: BTreeMap<&str, Vec<(&str, Option<&str>)>> = BTreeMap::new();
+    for map in letters {
+        for (ch, braille) in map.iter() {
+            if !has_space(braille) {
+                by_braille.entry(braille).or_default().push((ch, None));
+            }
+        }
+    }
+    for (ch, cell) in punct {
+        if cell.back && !has_space(&cell.braille) {
+            let class = cell.path.rsplit('.').next();
+            by_braille
+                .entry(&cell.braille)
+                .or_default()
+                .push((ch, class));
+        }
+    }
+    for (braille, mut chars) in by_braille {
+        if chars.len() < 2 {
+            continue;
+        }
+        let is_bracket_pair = chars.len() == 2
+            && chars.iter().any(|c| c.1 == Some(CLASS_OPEN))
+            && chars.iter().any(|c| c.1 == Some(CLASS_CLOSE));
+        if is_bracket_pair {
+            continue;
+        }
+        chars.sort();
+        let names: Vec<&str> = chars.iter().map(|c| c.0).collect();
+        return Err(Error::Validation(format!(
+            "[table.punct.{section}] 点字 \"{braille}\" から戻す先が重なっています（{}）。\
+             戻さない記号に back = false を付けてください",
+            names.join(" ")
+        )));
+    }
+    Ok(())
 }
 
 /// `[transitions]` のキー `"A -> B"` をパースして検証・正規化する。
@@ -907,6 +998,75 @@ mod tests {
 [table.latin]
 "#
         )
+    }
+
+    #[test]
+    fn back_overlap_is_rejected() {
+        // 同じ点字に戻す先が二つあると、逆変換でどちらに戻すか決まらない
+        let toml = minimal_toml(
+            r#"
+[table.punct]
+classes = ["inline"]
+[table.punct.jp]
+"●" = { braille = "⠐⠵", class = "inline" }
+"○" = { braille = "⠐⠵", class = "inline" }
+[table.punct.latin]
+"#,
+        );
+        let err = Table::from_toml(&toml).unwrap_err();
+        assert!(matches!(err, Error::Validation(_)), "{err}");
+        assert!(err.to_string().contains("○ ●"), "{err}");
+    }
+
+    #[test]
+    fn back_false_settles_overlap() {
+        let toml = minimal_toml(
+            r#"
+[table.punct]
+classes = ["inline"]
+[table.punct.jp]
+"●" = { braille = "⠐⠵", class = "inline", back = false }
+"○" = { braille = "⠐⠵", class = "inline" }
+[table.punct.latin]
+"#,
+        );
+        let table = Table::from_toml(&toml).expect("戻さない側に back = false があれば通る");
+        assert!(!table.punct_jp["●"].back);
+        assert!(table.punct_jp["○"].back);
+    }
+
+    #[test]
+    fn bracket_pair_may_share_braille() {
+        // 開き括弧と閉じ括弧が一つずつなら、開いているかどうかで決まる
+        let toml = minimal_toml(
+            r#"
+[table.punct]
+classes = ["open", "close"]
+[table.punct.jp]
+"「" = { braille = "⠤", class = "open" }
+"」" = { braille = "⠤", class = "close" }
+[table.punct.latin]
+"#,
+        );
+        Table::from_toml(&toml).expect("開き・閉じの組は重なってよい");
+    }
+
+    #[test]
+    fn back_overlap_with_kana_is_rejected() {
+        // 日本語の文脈ではかなと一緒に引くので、かなと重なる記号も決まらない。
+        // （[table.punct] より前の行は minimal_toml の [table.kana.single] に入る）
+        let toml = minimal_toml(
+            r#"
+"ヤ" = "⠌"
+[table.punct]
+classes = ["pause"]
+[table.punct.jp]
+"／" = { braille = "⠌", class = "pause" }
+[table.punct.latin]
+"#,
+        );
+        let err = Table::from_toml(&toml).unwrap_err();
+        assert!(err.to_string().contains("ヤ"), "{err}");
     }
 
     #[test]

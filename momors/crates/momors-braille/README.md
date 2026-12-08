@@ -36,6 +36,10 @@ fn main() -> momors_braille::Result<()> {
   punctuation and spaces. Japanese only: there is no English (UEB) back-translation yet.
 - Characters that cannot be back-translated are dropped by default;
   `BackTransUnknownCharPolicy::PassThrough` keeps them.
+- Symbols marked `back = false` in a table are not back-translated: where two symbols share a
+  braille pattern, the table says which one to return, and entries that only spell out a reading
+  (circled numbers, era names) come back as that reading. Loading a table fails if a pattern
+  would back-translate to more than one character (except an opening and closing bracket pair).
 - To read braille files (BES/BET) or write BES, BASE and BRF, use the sibling crate
   [`momors-braille-format`](https://crates.io/crates/momors-braille-format).
 
@@ -49,6 +53,9 @@ UEB（1級・2級）への変換を、文字列どうしで行います。変換
 
 - 日本語の入力は、読みに変換済みのかなです。漢字は扱いません（MOMO では別のモデルが読みを決めます）。
 - 逆変換で戻るのはかなまでです。英語の逆変換はまだありません。
+- テーブルで `back = false` を付けた記号は逆変換で戻しません（同じ点字の記号のどちらに戻すか、
+  丸数字・元号のように読みを点字で書いただけのものは読みのまま）。戻す先が重なるテーブルは
+  読み込みでエラーになります（同じ点字の開き括弧と閉じ括弧の組は除く）。
 - 点字ファイルの読み書きは `momors-braille-format` を使ってください。
 
 ## License

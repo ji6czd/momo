@@ -1,9 +1,15 @@
+use crate::table::{CLASS_CLOSE, CLASS_OPEN, PunctCell};
 use crate::{Result, Table};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap};
 
 const SPACE: char = '⠀'; // U+2800 点字スペース
 const DECIMAL_CELL: char = '⠲'; // 数字モード中の小数点
 const COMMA_CELL: char = '⠄'; // 数字モード中の桁区切り
+
+/// 逆引きする点字の最大セル数。これより長い記号は逆引きしない。
+const MAX_SEQ: usize = 4;
+/// 確定を待って保留できるセル数（最長の点字の一つ手前まで）。
+const MAX_PENDING: usize = MAX_SEQ - 1;
 
 // ============================================================
 // 逆引きできない文字の扱い
@@ -51,19 +57,8 @@ enum Capital {
     Double,
 }
 
-/// 1 セル分の保留状態。前置セルを見た直後、次のセルで確定する。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Pending {
-    /// 保留なし。
-    None,
-    /// かなの前置セル（濁音・拗音・半濁音など）を保持中。
-    /// 次のセルと結合できれば 1〜2 文字を確定、できなければ単独記号として吐く。
-    Kana(char),
-    /// ⠰ を保持中。次が英字なら外来語モード、それ以外なら読点「、」。
-    ForeignOrComma,
-}
-
-/// 逆点訳の途中状態。点字フラグ（数符・外字符・大文字符）と保留セルを引き継ぐ。
+/// 逆点訳の途中状態。点字フラグ（数符・外字符・大文字符）、確定を待っているセル、
+/// 開いたままの括弧を引き継ぐ。
 ///
 /// `Copy` なので呼び出し側（エディタ・キー入力）が各セル境界の状態を
 /// そのまま保持・キャッシュできる。
@@ -71,9 +66,14 @@ enum Pending {
 pub struct BackTransState {
     mode: Mode,
     capital: Capital,
-    pending: Pending,
+    /// 確定を待っているセル（先頭 `pending_len` 個）。続きが来れば複数セルのかな・記号
+    /// （ガ＝⠐⠡、『＝⠰⠤、…＝⠂⠂⠂）になりうるもの。使わない要素は `'\0'`。
+    pending: [char; MAX_PENDING],
+    pending_len: u8,
     /// 直前の記号の trailing スペースとして読み飛ばすセル数。
     skip_spaces: u8,
+    /// 開いたままの括弧。ビットは括弧の組ごと（[`Rev`] の `bit`）。
+    open_pairs: u32,
 }
 
 impl Default for BackTransState {
@@ -81,8 +81,10 @@ impl Default for BackTransState {
         Self {
             mode: Mode::Normal,
             capital: Capital::None,
-            pending: Pending::None,
+            pending: ['\0'; MAX_PENDING],
+            pending_len: 0,
             skip_spaces: 0,
+            open_pairs: 0,
         }
     }
 }
@@ -93,16 +95,26 @@ impl BackTransState {
         Self::default()
     }
 
-    /// 保留セルが残っていない（行末で [`BrailleBackTranslator::flush`] が不要）か。
+    /// 確定を待っているセルが残っていない（行末で [`BrailleBackTranslator::flush`] が不要）か。
     pub fn is_settled(&self) -> bool {
-        matches!(self.pending, Pending::None)
+        self.pending_len == 0
+    }
+
+    fn pending_cells(&self) -> &[char] {
+        &self.pending[..self.pending_len as usize]
+    }
+
+    fn set_pending(&mut self, cells: &[char]) {
+        self.pending = ['\0'; MAX_PENDING];
+        self.pending[..cells.len()].copy_from_slice(cells);
+        self.pending_len = cells.len() as u8;
     }
 }
 
 /// [`BrailleBackTranslator::step`] / [`BrailleBackTranslator::flush`] の結果。
 #[derive(Debug, Clone)]
 pub struct StepResult {
-    /// このセルで確定した文字列。前置セルなら空、拗音なら 2 文字になりうる。
+    /// このセルで確定した文字列。続きを待つセルなら空、拗音なら 2 文字になりうる。
     pub text: String,
     /// 更新後の状態。次の [`BrailleBackTranslator::step`] にそのまま渡す。
     pub state: BackTransState,
@@ -128,13 +140,195 @@ pub struct BackTransResult {
     pub text: String,
     /// 点字セル範囲 → 文字列のセグメント列。
     ///
-    /// - 前置 + 基底（ガ＝⠐⠡）は両セルにまたがる 1 セグメント。
+    /// - 複数セルのかな・記号（ガ＝⠐⠡、『＝⠰⠤）は、そのセルすべてにまたがる 1 セグメント。
     /// - モードフラグ（数符・外字符）は後続文字のセグメントに吸収される。
     /// - 記号の trailing スペースは直前のセグメントに吸収される。
     /// - 逆引きできない文字（点字以外・未知のセル）は、
     ///   [`BackTransUnknownCharPolicy::PassThrough`] ならその文字だけのセグメントになる。
     ///   `Drop` なら後続文字のセグメントに吸収され、行末にあればどのセグメントにも属さない。
     pub segments: Vec<BackTransSegment>,
+}
+
+// ============================================================
+// 逆引き表
+// ============================================================
+
+/// 点字（1 セル以上）から戻す先。
+#[derive(Debug, Clone)]
+enum Rev {
+    /// かな・記号が一つに決まる。(文字列, 直後に読み飛ばすスペース数)
+    Text(String, u8),
+    /// 開き括弧と閉じ括弧が同じ点字（「」＝⠤、（）＝⠶）。開いたままなら閉じとして読む。
+    Toggle {
+        bit: u32,
+        open: (String, u8),
+        close: (String, u8),
+    },
+    /// 閉じ括弧が別の点字の開き括弧（『＝⠰⠤）。開いたことを覚える。
+    Open { bit: u32, text: (String, u8) },
+    /// 開き括弧が別の点字の閉じ括弧（』＝⠤⠆）。
+    /// `gated` なら、対の開き括弧が開いたままのときだけ閉じとして読む。
+    Close {
+        bit: u32,
+        text: (String, u8),
+        gated: bool,
+    },
+}
+
+impl Rev {
+    /// 今の状態でこの点字に当ててよいか。
+    fn is_active(&self, state: &BackTransState) -> bool {
+        match self {
+            Rev::Close {
+                bit, gated: true, ..
+            } => state.open_pairs & bit != 0,
+            _ => true,
+        }
+    }
+
+    /// 文字列を確定し、括弧の開閉と直後に読み飛ばすスペース数を `state` に書く。
+    fn emit(&self, state: &mut BackTransState) -> String {
+        let (text, trailing) = match self {
+            Rev::Text(text, trailing) => (text, *trailing),
+            Rev::Toggle { bit, open, close } => {
+                let r = if state.open_pairs & bit != 0 {
+                    close
+                } else {
+                    open
+                };
+                state.open_pairs ^= bit;
+                (&r.0, r.1)
+            }
+            Rev::Open { bit, text } => {
+                state.open_pairs |= bit;
+                (&text.0, text.1)
+            }
+            Rev::Close { bit, text, .. } => {
+                state.open_pairs &= !bit;
+                (&text.0, text.1)
+            }
+        };
+        state.skip_spaces = trailing;
+        text.clone()
+    }
+}
+
+/// 日本語の文脈で引く点字 1 つ分。
+#[derive(Debug, Clone)]
+struct JpEntry {
+    rev: Rev,
+    /// 記号（`[table.punct.jp]`）なら true、かななら false。
+    /// 複数セルの記号は数字・外来語モードの途中でも当てる（そこでモードが終わる）。
+    symbol: bool,
+}
+
+/// 点字セルを左右に裏返す（1↔4・2↔5・3↔6・7↔8 の点を入れ替える）。点字でなければ None。
+fn mirror_cell(c: char) -> Option<char> {
+    let v = (c as u32).checked_sub(0x2800).filter(|v| *v < 0x100)?;
+    let m = ((v & 0x07) << 3) | ((v >> 3) & 0x07) | ((v & 0x40) << 1) | ((v >> 1) & 0x40);
+    char::from_u32(0x2800 + m)
+}
+
+/// 点字の並びを左右に裏返す（並びを逆にし、各セルを裏返す）。
+///
+/// 日本語点字の括弧は、閉じが開きの鏡像になっている（『⠰⠤ ↔ 』⠤⠆、“⠐⠤ ↔ ”⠤⠂、
+/// ‘⠰⠄ ↔ ’⠠⠆。「」の ⠤ や（）の ⠶ は自分自身が鏡像）。これで開きと閉じの対を決める。
+fn mirror(cells: &[char]) -> Option<Vec<char>> {
+    cells.iter().rev().map(|&c| mirror_cell(c)).collect()
+}
+
+/// 記号テーブル（`punct_jp` / `punct_latin`）を、点字の並び → [`Rev`] の逆引き表にする。
+///
+/// - `back = false` の記号、点字スペースを含む記号、[`MAX_SEQ`] セルより長い記号は引かない。
+/// - 開き括弧（class = "open"）と閉じ括弧（class = "close"）は、閉じが開きの鏡像
+///   （[`mirror`]）になっているものを対にする。同じ点字なら [`Rev::Toggle`]、
+///   別の点字なら [`Rev::Open`] / [`Rev::Close`]。複数セルの閉じ括弧は、ほかの読み方
+///   （⠤⠂＝」ッ）と区別できないので、対の開き括弧が開いたままのときだけ当てる。
+/// - `bits` は対 → 開閉のビットの割り当て（開き括弧の点字で引く）。`punct_jp` と
+///   `punct_latin` で共有する（同じ点字の括弧は、どちらの文脈で読んでも開閉が一つ）。
+///
+/// 同じ点字に戻す先が重ならないことは、テーブルの読み込みで確かめてある
+/// （重なっていても、記号の順で最初のものを取るので結果は決まる）。
+fn build_punct_rev(
+    table: &Table,
+    map: &HashMap<String, PunctCell>,
+    bits: &mut HashMap<Vec<char>, u32>,
+) -> HashMap<Vec<char>, Rev> {
+    let class_of = |cell: &PunctCell| cell.path.rsplit('.').next().map(str::to_owned);
+    let mut by_braille: BTreeMap<Vec<char>, Vec<(&str, &PunctCell)>> = BTreeMap::new();
+    for (ch, cell) in map {
+        let key: Vec<char> = cell.braille.chars().collect();
+        if cell.back && !key.is_empty() && key.len() <= MAX_SEQ && !key.contains(&SPACE) {
+            by_braille.entry(key).or_default().push((ch, cell));
+        }
+    }
+    let has = |key: &[char], class: &str| {
+        by_braille
+            .get(key)
+            .is_some_and(|v| v.iter().any(|(_, c)| class_of(c).as_deref() == Some(class)))
+    };
+
+    // 記号の直後に吸収するスペース数は、その記号のクラスを起点とする
+    // [transitions] の最大値（順変換が挿入しうる上限）から導出する。
+    let text_of = |(ch, cell): &(&str, &PunctCell)| -> (String, u8) {
+        let trailing = table.max_transition_spaces_from(&cell.path);
+        ((*ch).to_owned(), trailing as u8)
+    };
+    let mut bit_for = |open_key: &[char]| -> Option<u32> {
+        if let Some(&b) = bits.get(open_key) {
+            return Some(b);
+        }
+        let b = 1u32.checked_shl(bits.len() as u32)?;
+        bits.insert(open_key.to_vec(), b);
+        Some(b)
+    };
+
+    let mut rev = HashMap::new();
+    for (key, mut syms) in by_braille.iter().map(|(k, v)| (k, v.clone())) {
+        syms.sort_by(|a, b| a.0.cmp(b.0));
+        let find = |class: &str| {
+            syms.iter()
+                .find(|(_, c)| class_of(c).as_deref() == Some(class))
+        };
+        let mirrored = mirror(key);
+        let entry = match (find(CLASS_OPEN), find(CLASS_CLOSE), mirrored) {
+            // 同じ点字の開き・閉じ（「」）
+            (Some(o), Some(c), _) => bit_for(&key[..]).map(|bit| Rev::Toggle {
+                bit,
+                open: text_of(o),
+                close: text_of(c),
+            }),
+            // 開き括弧。鏡像の閉じ括弧があれば対にする
+            (Some(o), None, Some(m)) if m != *key && has(&m[..], CLASS_CLOSE) => bit_for(&key[..])
+                .map(|bit| Rev::Open {
+                    bit,
+                    text: text_of(o),
+                }),
+            // 閉じ括弧。鏡像の開き括弧があれば対にする
+            (None, Some(c), Some(m)) if m != *key && has(&m[..], CLASS_OPEN) => bit_for(&m[..])
+                .map(|bit| Rev::Close {
+                    bit,
+                    text: text_of(c),
+                    gated: key.len() >= 2,
+                }),
+            _ => None,
+        };
+        let entry = entry.unwrap_or_else(|| {
+            let (text, trailing) = text_of(&syms[0]);
+            Rev::Text(text, trailing)
+        });
+        rev.insert(key.clone(), entry);
+    }
+    rev
+}
+
+/// [`BrailleBackTranslator`] の内部で、確定した文字列とその点字の範囲を伝える。
+enum Event {
+    /// 文字列が確定した。窓（保留中のセル＋新しいセル）の先頭から数えて
+    /// `end` セル目（排他的）までがこの文字列に当たる。
+    Text(String, usize),
+    /// 記号の直後のスペースを読み飛ばした。直前の文字列の範囲を `end` まで延ばす。
+    Absorb(usize),
 }
 
 // ============================================================
@@ -145,29 +339,36 @@ pub struct BackTransResult {
 ///
 /// 点字 1 セルと状態を受け取り、復元した文字と更新後の状態を返す。
 /// フラグはすべて前置なので、確定済みの文字が後続セルで書き換わることはない。
+/// 続きが来れば複数セルのかな・記号になりうるセルは、確定を待って状態に保留する。
 ///
 /// # 対象と制約
 ///
-/// - **対象**: かな（清音・濁音・半濁音・拗音）、数字、grade 1 ラテン、基本的な記号、スペース。
+/// - **対象**: かな（清音・濁音・半濁音・拗音）、数字、grade 1 ラテン、記号、スペース。
+/// - **記号**: テーブルの記号のうち `back = false` でないもの（[`MAX_SEQ`] セルまで）。
+///   丸数字・元号などの、読みを点字で書いただけのもの（`back = false`）は、
+///   逆変換では読みのまま（①＝⠶⠼⠁⠶ は（1））。
+/// - **長い点字が先**: かな・記号は長く当たるほうを採る（⠂⠂⠂ は ッッッ でなく …）。
+///   テーブルの記号は外字符より先に当てる（⠰⠏ は外字符＋p でなく ％）。
+/// - **括弧**: 開き・閉じが同じ点字（「」＝⠤）は、開いたままなら閉じとして読む。
+///   複数セルの閉じ括弧（』＝⠤⠆）は、ほかの読み方（」＋ヰ）と区別できないので、
+///   対の開き括弧が開いたままのときだけ閉じとして読む。どちらも [`BackTransState`] に持つ。
+///   [`Self::back_translate`] / [`Self::back_translate_aligned`] は呼ぶたびに初期状態から
+///   始めるので、行をまたぐ括弧の対応を取るには [`Self::step`] で状態を引き継ぐ。
 /// - **不可逆**: 順変換は漢字→かなで情報が落ちるため、復元できるのはかな表層まで。
-/// - **スコープ外**: 丸数字・元号などの特殊記号（順変換専用の便宜エントリ）、Grade 2／UEB。
+/// - **スコープ外**: Grade 2／UEB。
 /// - **逆引きできない文字**: 点字以外の文字（絵文字・漢字・ASCII の空白や英字など。
 ///   順変換の PassThrough で点字列に残った文字を含む）と未知の点字セルは、
 ///   [`BackTransUnknownCharPolicy`] に従って読み捨てる（既定）かそのまま出す。
-///   どちらでも数字・外来語モードはそこで終わり、保留中の前置セルは単独の記号として
-///   確定する。順変換もそのまま残した文字で数字・外来語モードを終えるので、両方向を
+///   どちらでも数字・外来語モードはそこで終わり、確定を待っていたセルは単独で確定する。
+///   順変換もそのまま残した文字で数字・外来語モードを終えるので、両方向を
 ///   PassThrough にすれば往復が合う。
 pub struct BrailleBackTranslator {
-    /// 1 セル → かな。
-    kana1: HashMap<char, String>,
-    /// 2 セル（前置 + 基底）→ かな。
-    kana2: HashMap<(char, char), String>,
-    /// 2 セルかなの先頭（前置）セル集合。これを見たら保留する。
-    prefix_cells: HashSet<char>,
-    /// 1 セル日本語記号 → (文字, trailing スペース数)。
-    punct_jp_rev: HashMap<char, (String, u8)>,
-    /// 1 セル ASCII 記号 → (文字, trailing スペース数)。外来語モードで参照。
-    punct_latin_rev: HashMap<char, (String, u8)>,
+    /// 日本語の文脈で引く点字（1〜[`MAX_SEQ`] セル）。かなと `[table.punct.jp]` の記号。
+    jp: HashMap<Vec<char>, JpEntry>,
+    /// `jp` の 2 セル以上の点字の途中（真の接頭辞）→ その先にある点字。
+    jp_prefixes: HashMap<Vec<char>, Vec<Vec<char>>>,
+    /// 1 セル ASCII 記号。外来語モードで参照。
+    punct_latin: HashMap<char, Rev>,
     /// 数字セル → ASCII 数字。
     digit_rev: HashMap<char, char>,
     /// ラテン文字セル → 小文字。
@@ -183,50 +384,49 @@ pub struct BrailleBackTranslator {
 impl BrailleBackTranslator {
     /// テーブルを指定して逆変換器を作る（順方向 [`Table`] を反転構築）。
     pub fn new(table: Table) -> Self {
-        let mut kana1: HashMap<char, String> = HashMap::new();
-        let mut kana2: HashMap<(char, char), String> = HashMap::new();
-        let mut prefix_cells: HashSet<char> = HashSet::new();
-
+        let mut jp: HashMap<Vec<char>, JpEntry> = HashMap::new();
         for map in [&table.kana_single, &table.kana_compound] {
             for (kana, brl) in map {
-                let cells: Vec<char> = brl.chars().collect();
-                match cells.len() {
-                    1 => {
-                        // 語境界スペース（" " → ⠀）は逆引きしない（スペースとして別処理）
-                        if cells[0] != SPACE {
-                            kana1.insert(cells[0], kana.clone());
-                        }
-                    }
-                    2 => {
-                        kana2.insert((cells[0], cells[1]), kana.clone());
-                        prefix_cells.insert(cells[0]);
-                    }
-                    _ => {} // 3 セル以上のかなは現状存在しない
+                let key: Vec<char> = brl.chars().collect();
+                // 語境界スペース（" " → ⠀）は逆引きしない（スペースとして別処理）
+                if !key.is_empty() && key.len() <= MAX_SEQ && !key.contains(&SPACE) {
+                    let rev = Rev::Text(kana.clone(), 0);
+                    jp.insert(key, JpEntry { rev, symbol: false });
                 }
             }
         }
 
-        // 記号の直後に吸収するスペース数は、その記号のクラスを起点とする
-        // [transitions] の最大値（順変換が挿入しうる上限）から導出する。
-        let to_rev = |m: &HashMap<String, crate::table::PunctCell>| -> HashMap<char, (String, u8)> {
-            let mut r = HashMap::new();
-            for (ch, cell) in m {
-                let cells: Vec<char> = cell.braille.chars().collect();
-                if cells.len() == 1 {
-                    let trailing = table.max_transition_spaces_from(&cell.path);
-                    r.insert(cells[0], (ch.clone(), trailing as u8));
-                }
+        let mut bits: HashMap<Vec<char>, u32> = HashMap::new();
+        for (key, rev) in build_punct_rev(&table, &table.punct_jp, &mut bits) {
+            // かなと重ならないことはテーブルの読み込みで確かめてある（重なればかなが先）
+            jp.entry(key).or_insert(JpEntry { rev, symbol: true });
+        }
+        let punct_latin: HashMap<char, Rev> =
+            build_punct_rev(&table, &table.punct_latin, &mut bits)
+                .into_iter()
+                .filter_map(|(key, rev)| match key[..] {
+                    [c] => Some((c, rev)),
+                    _ => None, // 複数セルの ASCII 記号は現状存在しない
+                })
+                .collect();
+
+        let mut jp_prefixes: HashMap<Vec<char>, Vec<Vec<char>>> = HashMap::new();
+        for key in jp.keys() {
+            for n in 1..key.len() {
+                jp_prefixes
+                    .entry(key[..n].to_vec())
+                    .or_default()
+                    .push(key.clone());
             }
-            r
-        };
+        }
 
         let mut digit_rev: HashMap<char, char> = HashMap::new();
         for (ch, brl) in &table.digit {
             // ASCII 数字キーのみ採用（全角は同じ点字に重複するため）
-            if ch.chars().all(|c| c.is_ascii_digit()) {
-                if let (Some(d), Some(cell)) = (ch.chars().next(), brl.chars().next()) {
-                    digit_rev.insert(cell, d);
-                }
+            if ch.chars().all(|c| c.is_ascii_digit())
+                && let (Some(d), Some(cell)) = (ch.chars().next(), brl.chars().next())
+            {
+                digit_rev.insert(cell, d);
             }
         }
 
@@ -240,11 +440,9 @@ impl BrailleBackTranslator {
         let first = |s: &str| s.chars().next().unwrap_or(SPACE);
 
         Self {
-            kana1,
-            kana2,
-            prefix_cells,
-            punct_jp_rev: to_rev(&table.punct_jp),
-            punct_latin_rev: to_rev(&table.punct_latin),
+            jp,
+            jp_prefixes,
+            punct_latin,
             digit_rev,
             latin_rev,
             digit_flag: first(&table.flag_digit.entry_prefix),
@@ -281,92 +479,21 @@ impl BrailleBackTranslator {
     /// 状態は呼び出し側が保持する。キー入力など 1 セルずつ届く状況でも、
     /// 行全体を流す [`Self::back_translate`] でも、この関数を土台にする。
     pub fn step(&self, cell: char, state: BackTransState) -> StepResult {
-        let (flushed, current, state) = self.step_parts(cell, state);
-        let mut text = flushed;
-        text.push_str(&current);
-        StepResult { text, state }
-    }
-
-    /// [`Self::step`] と同じ処理だが、出力を「直前の保留セルが確定した分（flushed）」と
-    /// 「このセル自身の確定分（current）」に分けて返す。
-    ///
-    /// `flushed` は 1 つ前までのセル範囲、`current` はこのセル（および直前の前置セル）に
-    /// 属する。アラインメント構築（[`Self::back_translate_aligned`]）に使う。
-    fn step_parts(
-        &self,
-        cell: char,
-        mut state: BackTransState,
-    ) -> (String, String, BackTransState) {
-        // 0. 直前の記号の trailing スペースを読み飛ばす
-        if cell == SPACE && state.skip_spaces > 0 && matches!(state.pending, Pending::None) {
-            state.skip_spaces -= 1;
-            return (String::new(), String::new(), state);
-        }
-        if cell != SPACE {
-            state.skip_spaces = 0;
-        }
-
-        // 1. 保留セルの解決
-        match state.pending {
-            Pending::Kana(prefix) => {
-                state.pending = Pending::None;
-                if let Some(kana) = self.kana2.get(&(prefix, cell)) {
-                    // 前置 + 基底が結合 → かな確定（前置セルとこのセルで 1 セグメント）
-                    return (String::new(), kana.clone(), state);
-                }
-                // 結合できない → 前置セルを単独記号として吐き（flushed）、cell は新規処理
-                let mut flushed = String::new();
-                if let Some((sym, trailing)) = self.punct_jp_rev.get(&prefix) {
-                    flushed.push_str(sym);
-                    state.skip_spaces = *trailing;
-                }
-                if cell == SPACE && state.skip_spaces > 0 {
-                    state.skip_spaces -= 1;
-                    return (flushed, String::new(), state);
-                }
-                let (cur, s) = self.process_fresh(cell, state);
-                (flushed, cur, s)
-            }
-            Pending::ForeignOrComma => {
-                state.pending = Pending::None;
-                if cell == self.capital_flag || self.latin_rev.contains_key(&cell) {
-                    // ⠰ + 英字（または大文字符）→ 外来語モード
-                    state.mode = Mode::Foreign;
-                    state.capital = Capital::None;
-                    let (cur, s) = self.process_fresh(cell, state);
-                    return (String::new(), cur, s);
-                }
-                // それ以外 → 読点「、」（直前の ⠰ セルに属する flushed）
-                state.skip_spaces = 1;
-                if cell == SPACE {
-                    state.skip_spaces -= 1;
-                    return (String::from("、"), String::new(), state);
-                }
-                let (cur, s) = self.process_fresh(cell, state);
-                (String::from("、"), cur, s)
-            }
-            Pending::None => {
-                let (cur, s) = self.process_fresh(cell, state);
-                (String::new(), cur, s)
-            }
+        let (events, state) = self.feed(cell, state);
+        StepResult {
+            text: Self::join(events),
+            state,
         }
     }
 
-    /// 入力終端で呼び、保留中のセルを確定させる。
-    pub fn flush(&self, mut state: BackTransState) -> StepResult {
-        let mut out = String::new();
-        match state.pending {
-            Pending::Kana(prefix) => {
-                if let Some((sym, _)) = self.punct_jp_rev.get(&prefix) {
-                    out.push_str(sym);
-                }
-            }
-            Pending::ForeignOrComma => out.push('、'),
-            Pending::None => {}
-        }
-        state.pending = Pending::None;
+    /// 入力終端で呼び、確定を待っているセルを確定させる。
+    pub fn flush(&self, state: BackTransState) -> StepResult {
+        let (events, mut state) = self.settle(state);
         state.skip_spaces = 0;
-        StepResult { text: out, state }
+        StepResult {
+            text: Self::join(events),
+            state,
+        }
     }
 
     /// 点字文字列全体を逆変換する便利メソッド。
@@ -389,109 +516,215 @@ impl BrailleBackTranslator {
     pub fn back_translate_aligned(&self, braille: &str) -> BackTransResult {
         let cells: Vec<char> = braille.chars().collect();
         let mut state = BackTransState::default();
-        let mut segments: Vec<BackTransSegment> = Vec::new();
-        let mut text = String::new();
+        let mut result = BackTransResult {
+            text: String::new(),
+            segments: Vec::new(),
+        };
         // まだセグメントに割り当てていないセル run の開始位置
         let mut run_start = 0usize;
 
         for (i, &cell) in cells.iter().enumerate() {
-            // 記号の trailing スペースは直前のセグメントに吸収する
-            let is_trailing_space =
-                cell == SPACE && state.skip_spaces > 0 && matches!(state.pending, Pending::None);
-
-            let (flushed, current, next_state) = self.step_parts(cell, state);
-            state = next_state;
-
-            if is_trailing_space {
-                if let Some(last) = segments.last_mut() {
-                    last.cell_end = i + 1;
-                }
-                run_start = i + 1;
-                continue;
-            }
-
-            // flushed は直前の保留セル run（[run_start, i)）に属する
-            if !flushed.is_empty() {
-                text.push_str(&flushed);
-                segments.push(BackTransSegment {
-                    cell_start: run_start,
-                    cell_end: i,
-                    text: flushed,
-                });
-                run_start = i;
-            }
-            // current はこのセル（直前の前置セルを含む run [run_start, i]）に属する
-            if !current.is_empty() {
-                text.push_str(&current);
-                segments.push(BackTransSegment {
-                    cell_start: run_start,
-                    cell_end: i + 1,
-                    text: current,
-                });
-                run_start = i + 1;
-            }
-            // 両方空（前置・モードフラグ・消費スペース）→ run_start 据え置きで次に吸収
+            // 窓は保留中のセル＋このセル
+            let window_start = i - state.pending_cells().len();
+            let (events, next) = self.feed(cell, state);
+            Self::place(events, window_start, &mut result, &mut run_start);
+            state = next;
         }
+        // 行末で確定を待っているセルを確定させる
+        let window_start = cells.len() - state.pending_cells().len();
+        let (events, _) = self.settle(state);
+        Self::place(events, window_start, &mut result, &mut run_start);
 
-        // 行末フラッシュ（保留セルを確定）
-        let f = self.flush(state);
-        if !f.text.is_empty() {
-            segments.push(BackTransSegment {
-                cell_start: run_start,
-                cell_end: cells.len(),
-                text: f.text.clone(),
-            });
-            text.push_str(&f.text);
-        }
-
-        BackTransResult { text, segments }
+        result
     }
 
     // ============================================================
     // private
     // ============================================================
 
-    /// 保留なしの状態で 1 セルを処理する。モード遷移時は自身を再帰呼び出し（深さ ≤ 2）。
-    fn process_fresh(&self, cell: char, mut state: BackTransState) -> (String, BackTransState) {
-        let mut out = String::new();
+    /// 保留中のセルに `cell` を足して読む。
+    fn feed(&self, cell: char, state: BackTransState) -> (Vec<Event>, BackTransState) {
+        let mut window = state.pending_cells().to_vec();
+        window.push(cell);
+        self.run(&window, state, false)
+    }
+
+    /// 保留中のセルを、続きが来ないものとして読み切る。
+    fn settle(&self, state: BackTransState) -> (Vec<Event>, BackTransState) {
+        let window = state.pending_cells().to_vec();
+        self.run(&window, state, true)
+    }
+
+    fn join(events: Vec<Event>) -> String {
+        events
+            .into_iter()
+            .filter_map(|e| match e {
+                Event::Text(text, _) => Some(text),
+                Event::Absorb(_) => None,
+            })
+            .collect()
+    }
+
+    /// 出来事をセグメントに並べる。`window_start` は窓の先頭セルの位置。
+    fn place(
+        events: Vec<Event>,
+        window_start: usize,
+        result: &mut BackTransResult,
+        run_start: &mut usize,
+    ) {
+        for event in events {
+            match event {
+                // 文字列は、割り当て前のセル（吸収されたフラグ・読み捨てた文字を含む）から
+                // その文字列の最後のセルまで
+                Event::Text(text, end) => {
+                    let end = window_start + end;
+                    result.text.push_str(&text);
+                    result.segments.push(BackTransSegment {
+                        cell_start: *run_start,
+                        cell_end: end,
+                        text,
+                    });
+                    *run_start = end;
+                }
+                // 記号の trailing スペースは直前のセグメントに吸収する
+                Event::Absorb(end) => {
+                    let end = window_start + end;
+                    if let Some(last) = result.segments.last_mut() {
+                        last.cell_end = end;
+                    }
+                    *run_start = end;
+                }
+            }
+        }
+    }
+
+    /// 窓（保留中のセル＋新しいセル）を左から読む。
+    ///
+    /// 残りのセルが、続きが来れば長い点字になりうるなら、そこで止めて状態に保留する
+    /// （`last` なら入力はここで終わりなので保留しない）。
+    fn run(
+        &self,
+        window: &[char],
+        mut state: BackTransState,
+        last: bool,
+    ) -> (Vec<Event>, BackTransState) {
+        state.set_pending(&[]);
+        let mut events = Vec::new();
+        let mut pos = 0;
+        while pos < window.len() {
+            let rest = &window[pos..];
+            // 直前の記号の trailing スペースを読み飛ばす
+            if rest[0] == SPACE {
+                if state.skip_spaces > 0 {
+                    state.skip_spaces -= 1;
+                    pos += 1;
+                    events.push(Event::Absorb(pos));
+                    continue;
+                }
+            } else {
+                state.skip_spaces = 0;
+            }
+            if !last && self.may_continue(rest, &state) {
+                state.set_pending(rest);
+                break;
+            }
+            // 使ったセル数が 0 なら、モードだけ変えて同じ位置を読み直す
+            let (text, used) = self.read(rest, &mut state);
+            pos += used;
+            if let Some(text) = text.filter(|t| !t.is_empty()) {
+                events.push(Event::Text(text, pos));
+            }
+        }
+        (events, state)
+    }
+
+    /// `rest` は、続きが来れば今のモードで当てる長い点字になりうるか。
+    fn may_continue(&self, rest: &[char], state: &BackTransState) -> bool {
+        if rest.len() >= MAX_SEQ {
+            return false;
+        }
+        // ⠰ の次に英字が来れば外来語
+        if state.mode == Mode::Normal && rest == [self.foreign_flag] {
+            return true;
+        }
+        self.jp_prefixes
+            .get(rest)
+            .is_some_and(|keys| keys.iter().any(|key| self.jp_match(key, state).is_some()))
+    }
+
+    /// 点字 `key` が今のモード・状態で当たるなら、その戻し先。
+    /// 数字・外来語モードでは、複数セルの記号だけが当たる（そこでモードが終わる）。
+    fn jp_match(&self, key: &[char], state: &BackTransState) -> Option<&Rev> {
+        let entry = self.jp.get(key)?;
+        let visible = state.mode == Mode::Normal || (entry.symbol && key.len() >= 2);
+        (visible && entry.rev.is_active(state)).then_some(&entry.rev)
+    }
+
+    /// `rest` の先頭で、`min_len` セル以上で当たる最も長い点字。
+    fn longest(
+        &self,
+        rest: &[char],
+        state: &BackTransState,
+        min_len: usize,
+    ) -> Option<(usize, &Rev)> {
+        (min_len..=rest.len().min(MAX_SEQ))
+            .rev()
+            .find_map(|n| self.jp_match(&rest[..n], state).map(|rev| (n, rev)))
+    }
+
+    /// `rest` の先頭を読む。確定した文字列と使ったセル数を返す。
+    /// 使ったセル数が 0 のときは、モードを通常に戻したので同じ位置を読み直す。
+    fn read(&self, rest: &[char], state: &mut BackTransState) -> (Option<String>, usize) {
+        let cell = rest[0];
+        // 複数セルの記号（数字・外来語モードでも当て、そこでモードを終える）
+        if let Some((n, rev)) = self.longest(rest, state, 2) {
+            state.mode = Mode::Normal;
+            state.capital = Capital::None;
+            return (Some(rev.emit(state)), n);
+        }
         match state.mode {
             Mode::Normal => {
                 if cell == SPACE {
-                    out.push(' ');
-                } else if cell == self.digit_flag {
-                    state.mode = Mode::Digit;
-                } else if cell == self.foreign_flag {
-                    state.pending = Pending::ForeignOrComma;
-                } else if self.prefix_cells.contains(&cell) {
-                    state.pending = Pending::Kana(cell);
-                } else if let Some(kana) = self.kana1.get(&cell) {
-                    out.push_str(kana);
-                } else if let Some((sym, trailing)) = self.punct_jp_rev.get(&cell) {
-                    out.push_str(sym);
-                    state.skip_spaces = *trailing;
-                } else if self.unknown_char == BackTransUnknownCharPolicy::PassThrough {
-                    // 逆引きできない文字（未知セル・点字以外）はそのまま出す
-                    out.push(cell);
+                    return (Some(" ".to_owned()), 1);
                 }
-                // Drop なら読み捨て
+                if cell == self.digit_flag {
+                    state.mode = Mode::Digit;
+                    return (None, 1);
+                }
+                // ⠰ ＋ 英字（または大文字符）→ 外来語モード
+                if cell == self.foreign_flag
+                    && rest
+                        .get(1)
+                        .is_some_and(|c| *c == self.capital_flag || self.latin_rev.contains_key(c))
+                {
+                    state.mode = Mode::Foreign;
+                    state.capital = Capital::None;
+                    return (None, 1);
+                }
+                if let Some(rev) = self.jp_match(&rest[..1], state) {
+                    return (Some(rev.emit(state)), 1);
+                }
+                // 逆引きできない文字（未知セル・点字以外）。Drop なら読み捨て
+                let text = (self.unknown_char == BackTransUnknownCharPolicy::PassThrough)
+                    .then(|| cell.to_string());
+                (text, 1)
             }
             Mode::Digit => {
                 if let Some(d) = self.digit_rev.get(&cell) {
-                    out.push(*d);
+                    (Some(d.to_string()), 1)
                 } else if cell == DECIMAL_CELL {
-                    out.push('.');
                     state.skip_spaces = 2;
+                    (Some(".".to_owned()), 1)
                 } else if cell == COMMA_CELL {
-                    out.push(',');
                     state.skip_spaces = 1;
+                    (Some(",".to_owned()), 1)
                 } else if cell == self.explicit_exit {
                     state.mode = Mode::Normal; // ⠤ による明示的終端
+                    (None, 1)
                 } else {
-                    // 数字でないセル → 数字モード終了、通常モードで処理し直す
+                    // 数字でないセル → 数字モード終了、通常モードで読み直す
                     state.mode = Mode::Normal;
-                    let (t, s) = self.process_fresh(cell, state);
-                    out.push_str(&t);
-                    state = s;
+                    (None, 0)
                 }
             }
             Mode::Foreign => {
@@ -499,39 +732,36 @@ impl BrailleBackTranslator {
                     // 外来語モード終了（exit_suffix / 語境界）
                     state.mode = Mode::Normal;
                     state.capital = Capital::None;
-                    out.push(' ');
+                    (Some(" ".to_owned()), 1)
                 } else if cell == self.capital_flag {
                     state.capital = match state.capital {
                         Capital::None => Capital::Single,
                         _ => Capital::Double,
                     };
+                    (None, 1)
                 } else if let Some(l) = self.latin_rev.get(&cell) {
                     let ch = if state.capital == Capital::None {
                         *l
                     } else {
                         l.to_ascii_uppercase()
                     };
-                    out.push(ch);
                     if state.capital == Capital::Single {
                         state.capital = Capital::None;
                     }
-                } else if let Some((sym, trailing)) = self.punct_latin_rev.get(&cell) {
-                    out.push_str(sym);
-                    state.skip_spaces = *trailing;
+                    (Some(ch.to_string()), 1)
+                } else if let Some(rev) = self.punct_latin.get(&cell).filter(|r| r.is_active(state))
+                {
+                    (Some(rev.emit(state)), 1)
                 } else {
-                    // 英字でないセル → 外来語モード終了、通常モードで処理し直す
+                    // 英字でないセル → 外来語モード終了、通常モードで読み直す
                     state.mode = Mode::Normal;
                     state.capital = Capital::None;
-                    let (t, s) = self.process_fresh(cell, state);
-                    out.push_str(&t);
-                    state = s;
+                    (None, 0)
                 }
             }
         }
-        (out, state)
     }
 }
-
 // ============================================================
 // テスト
 // ============================================================
@@ -629,6 +859,144 @@ mod tests {
     fn middle_dot_standalone() {
         // ⠐ は濁音前置だが、結合相手がなければ「・」
         assert_eq!(bt().back_translate("⠐⠀"), "・");
+    }
+
+    // --- 開き・閉じが同じセルの括弧（開いたままなら閉じ） ---
+
+    #[test]
+    fn kagi_open_then_close() {
+        assert_eq!(bt().back_translate("⠤⠁⠃⠉⠋⠊⠤"), "「アイウエオ」");
+    }
+
+    #[test]
+    fn paren_attached_to_words() {
+        // 前後が語に続いていても、開いたままかどうかで決まる
+        assert_eq!(bt().back_translate("⠁⠶⠃⠶⠉"), "ア（イ）ウ");
+    }
+
+    #[test]
+    fn kagi_twice_in_a_row() {
+        // 閉じ→開きの間の一マスは、閉じ括弧の trailing スペースとして吸収する
+        assert_eq!(bt().back_translate("⠤⠁⠤⠀⠤⠃⠤"), "「ア」「イ」");
+    }
+
+    #[test]
+    fn paren_around_digits() {
+        assert_eq!(bt().back_translate("⠶⠼⠁⠃⠶"), "（12）");
+    }
+
+    #[test]
+    fn latin_paren_in_foreign_word() {
+        assert_eq!(bt().back_translate("⠰⠁⠶⠰⠃⠶⠰⠉"), "a(b)c");
+    }
+
+    #[test]
+    fn bracket_pair_is_stable_across_instances() {
+        // 逆引き表は HashMap の反復順に左右されない（以前は「」がランダムに入れ替わった）
+        for _ in 0..20 {
+            assert_eq!(bt().back_translate("⠤⠁⠤"), "「ア」");
+        }
+    }
+
+    #[test]
+    fn open_bracket_carries_over_in_state() {
+        // back_translate は呼ぶたびに初期状態。step で状態を渡せば行をまたいでも閉じになる
+        let t = bt();
+        let mut state = BackTransState::new();
+        for cell in "⠤⠁".chars() {
+            state = t.step(cell, state).state;
+        }
+        // ⠤ は ～（⠤⠤）の頭かもしれないので、行末で確定する
+        let r = t.step('⠤', state);
+        assert_eq!(r.text, "");
+        assert_eq!(t.flush(r.state).text, "」");
+        assert_eq!(t.back_translate("⠤"), "「");
+    }
+
+    // --- 複数セルの記号（長く当たるほうを採る） ---
+
+    #[test]
+    fn two_cell_brackets() {
+        let t = bt();
+        assert_eq!(t.back_translate("⠰⠤⠁⠤⠆"), "『ア』");
+        assert_eq!(t.back_translate("⠐⠤⠁⠤⠂"), "“ア”");
+        assert_eq!(t.back_translate("⠰⠶⠁⠶⠆"), "【ア】");
+        assert_eq!(t.back_translate("⠐⠶⠁⠶⠂"), "｛ア｝");
+        assert_eq!(t.back_translate("⠰⠄⠁⠠⠆"), "‘ア’");
+    }
+
+    #[test]
+    fn nested_brackets() {
+        let t = bt();
+        assert_eq!(t.back_translate("⠤⠁⠰⠤⠃⠤⠆⠉⠤"), "「ア『イ』ウ」");
+        assert_eq!(t.back_translate("⠰⠤⠤⠁⠤⠃⠤⠆"), "『「ア」イ』");
+    }
+
+    #[test]
+    fn known_limit_longest_match_is_greedy() {
+        // 」』（⠤⠤⠆）は、左から長く当てるので ～（⠤⠤）が先に当たり、残りの ⠆ は読めない。
+        // 「」の内側に『』を入れる普通の入れ子（』」＝⠤⠆⠤）は問題ない
+        assert_eq!(bt().back_translate("⠰⠤⠤⠁⠤⠤⠆"), "『「ア～");
+    }
+
+    #[test]
+    fn closing_cells_without_open_bracket_read_as_kana() {
+        // ⠤⠂ は 》” の形だが、開き括弧が開いていなければ 」＋ッ（「ア」ッテ）
+        assert_eq!(bt().back_translate("⠤⠁⠤⠂⠟"), "「ア」ッテ");
+        // ｛ が開いていなければ ⠶⠂ は ）＋ッ
+        assert_eq!(bt().back_translate("⠶⠁⠶⠂⠟"), "（ア）ッテ");
+    }
+
+    #[test]
+    fn closing_bracket_after_digits_and_latin() {
+        // 数字・外来語モードの途中でも閉じ括弧に当て、そこでモードを終える
+        assert_eq!(bt().back_translate("⠰⠤⠼⠁⠃⠤⠆"), "『12』");
+        assert_eq!(bt().back_translate("⠰⠤⠰⠁⠃⠉⠤⠆⠁"), "『abc』ア");
+    }
+
+    #[test]
+    fn longer_symbols_win() {
+        let t = bt();
+        assert_eq!(t.back_translate("⠁⠂⠂⠂"), "ア…");
+        assert_eq!(t.back_translate("⠒⠒⠕"), "→");
+        assert_eq!(t.back_translate("⠪⠒⠒"), "←");
+        assert_eq!(t.back_translate("⠔⠔"), "※");
+        assert_eq!(t.back_translate("⠐⠵"), "○");
+        assert_eq!(t.back_translate("⠠⠤"), "：");
+        // 途中で外れたら短いほうに戻る（ーー＋ア）
+        assert_eq!(t.back_translate("⠒⠒⠁"), "ーーア");
+    }
+
+    #[test]
+    fn wave_dash_after_digits() {
+        // 数字モードの ⠤ は ～（⠤⠤）の頭でもある
+        assert_eq!(bt().back_translate("⠼⠁⠤⠤⠼⠉"), "1～3");
+    }
+
+    #[test]
+    fn table_symbol_before_foreign_word() {
+        // ⠰⠏ は外字符＋p でなく ％（テーブルの記号を先に当てる）
+        assert_eq!(bt().back_translate("⠼⠑⠚⠰⠏"), "50％");
+    }
+
+    #[test]
+    fn readings_written_in_braille_stay_as_readings() {
+        // back = false の記号（丸数字・元号など）は、点字の読みのまま
+        let t = bt();
+        assert_eq!(t.back_translate("⠶⠼⠁⠶"), "（1）");
+        assert_eq!(t.back_translate("⠛⠃⠄"), "レイワ");
+    }
+
+    #[test]
+    fn two_cell_symbol_waits_in_step() {
+        // ⠰ は 『（⠰⠤）や外字符の頭かもしれないので、次のセルで確定する
+        let t = bt();
+        let r1 = t.step('⠰', BackTransState::new());
+        assert_eq!(r1.text, "");
+        assert!(!r1.state.is_settled());
+        let r2 = t.step('⠤', r1.state);
+        assert_eq!(r2.text, "『");
+        assert!(r2.state.is_settled());
     }
 
     // --- 逆引きできない文字（既定の Drop は読み捨て） ---
@@ -737,6 +1105,19 @@ mod tests {
             "キャシュチョ",
             "パピプペポ",
             "ッー",
+            "「アイウエオ」",
+            "ア（イ）ウ",
+            "「ア」「イ」",
+            "「アイ。」ト",
+            "『アイ』",
+            "「ア『イ』ウ」",
+            "“アイ”",
+            "【アイ】",
+            "‘アイ’",
+            "「ア」ッテ",
+            "1～3",
+            "50％",
+            "○ア",
         ] {
             let brl = conv.translate(kana).unwrap();
             assert_eq!(
@@ -815,6 +1196,25 @@ mod tests {
         let r = bt().back_translate_aligned("⠲⠀⠀");
         assert_eq!(r.text, "。");
         assert_eq!(segs(&r), vec![(0, 3, "。")]);
+    }
+
+    #[test]
+    fn aligned_two_cell_bracket_spans_both_cells() {
+        let r = bt().back_translate_aligned("⠰⠤⠁⠤⠆");
+        assert_eq!(segs(&r), vec![(0, 2, "『"), (2, 3, "ア"), (3, 5, "』")]);
+    }
+
+    #[test]
+    fn aligned_unfinished_symbol_splits_per_cell() {
+        // ⠒⠒ は → の途中だが、⠁ が来て外れたので ー・ー・ア に分かれる
+        let r = bt().back_translate_aligned("⠒⠒⠁");
+        assert_eq!(segs(&r), vec![(0, 1, "ー"), (1, 2, "ー"), (2, 3, "ア")]);
+    }
+
+    #[test]
+    fn aligned_bracket_pair() {
+        let r = bt().back_translate_aligned("⠤⠁⠤");
+        assert_eq!(segs(&r), vec![(0, 1, "「"), (1, 2, "ア"), (2, 3, "」")]);
     }
 
     #[test]

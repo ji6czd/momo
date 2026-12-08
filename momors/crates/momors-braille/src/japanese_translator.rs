@@ -246,11 +246,17 @@ impl JapaneseTranslator {
 
                     let key = c.to_string();
                     let entry = self.table.punct_latin.get(&key);
-                    let cur = Self::cell_class(entry);
-                    self.push_transition_spaces(&mut braille, prev_class.as_deref(), &cur);
-                    brl_pos = braille.chars().count();
-                    self.emit_punct(&mut braille, entry, c);
-                    prev_class = Some(cur);
+                    if entry.is_some_and(Self::is_blank) {
+                        // 原文の空白はそのまま書き、遷移の相手にしない（直前のクラスを残す）
+                        brl_pos = braille.chars().count();
+                        self.emit_punct(&mut braille, entry, c);
+                    } else {
+                        let cur = Self::cell_class(entry);
+                        self.push_transition_spaces(&mut braille, prev_class.as_deref(), &cur);
+                        brl_pos = braille.chars().count();
+                        self.emit_punct(&mut braille, entry, c);
+                        prev_class = Some(cur);
+                    }
                 }
 
                 kana_to_braille.push(brl_pos);
@@ -307,11 +313,17 @@ impl JapaneseTranslator {
                     braille.push_str(brl);
                     prev_class = Some(CLASS_KANA.to_string());
                 } else if let Some(cell) = self.table.punct_jp.get(&key) {
-                    let cur = Self::cell_class(Some(cell));
-                    self.push_transition_spaces(&mut braille, prev_class.as_deref(), &cur);
-                    brl_pos = braille.chars().count();
-                    braille.push_str(&cell.braille);
-                    prev_class = Some(cur);
+                    if Self::is_blank(cell) {
+                        // 全角スペース: 原文の空白はそのまま書き、遷移の相手にしない
+                        brl_pos = braille.chars().count();
+                        braille.push_str(&cell.braille);
+                    } else {
+                        let cur = Self::cell_class(Some(cell));
+                        self.push_transition_spaces(&mut braille, prev_class.as_deref(), &cur);
+                        brl_pos = braille.chars().count();
+                        braille.push_str(&cell.braille);
+                        prev_class = Some(cur);
+                    }
                 } else {
                     brl_pos = braille.chars().count();
                     self.emit_unknown(&mut braille, c);
@@ -349,16 +361,28 @@ impl JapaneseTranslator {
     // ============================================================
 
     /// クラス遷移 `prev` → `cur` に `[transitions]` で宣言されたスペースを挿入する。
-    /// テキスト先頭（`prev` が `None`）では発火しない。直前の出力がすでに
-    /// 点字スペースで終わっていれば挿入しない（二重スペース防止）。
+    /// テキスト先頭（`prev` が `None`）では発火しない。
+    ///
+    /// 直前の出力がすでに点字スペースで終わっていれば、足りないぶんだけ足す。
+    /// 原文の空白と記号のあきは足し合わせず、多いほうになる
+    /// （「。 い」は 2、「、　い」は全角スペースの 2）。
     fn push_transition_spaces(&self, braille: &mut String, prev: Option<&str>, cur: &str) {
         let Some(prev) = prev else { return };
         let spaces = self.table.transition_spaces(prev, cur);
-        if spaces > 0 && !braille.ends_with(BRAILLE_SPACE) {
-            for _ in 0..spaces {
-                braille.push(BRAILLE_SPACE);
-            }
+        let trailing = braille
+            .chars()
+            .rev()
+            .take_while(|&c| c == BRAILLE_SPACE)
+            .count();
+        for _ in trailing..spaces {
+            braille.push(BRAILLE_SPACE);
         }
+    }
+
+    /// 点字スペースだけでできた記号（半角・全角のスペース）か。
+    /// こうした文字は遷移の相手にせず、前後の文字どうしで遷移を数える。
+    fn is_blank(cell: &PunctCell) -> bool {
+        !cell.braille.is_empty() && cell.braille.chars().all(|c| c == BRAILLE_SPACE)
     }
 
     /// 句読点エントリのフルクラスパスを返す（エントリなしは予約パス `"none"`）。
@@ -479,6 +503,25 @@ mod tests {
             ("ア～ イ", "⠁⠤⠤⠀⠃"),
             ("ア〜イ", "⠁⠤⠤⠃"),
             ("8〜17", "⠼⠓⠤⠤⠼⠁⠛"),
+        ];
+        for (src, want) in cases {
+            let r = conv().translate(src).unwrap();
+            assert_eq!(r.braille_text(), want, "{src}");
+        }
+    }
+
+    #[test]
+    fn mark_gap_and_text_space_take_the_larger() {
+        // 記号のあきと原文の空白は足し合わせず、多いほうにする
+        let cases = [
+            ("ア、 イ", "⠁⠰⠀⠃"),
+            ("ア。 イ", "⠁⠲⠀⠀⠃"),
+            ("ア。　イ", "⠁⠲⠀⠀⠃"),
+            ("ア、　イ", "⠁⠰⠀⠀⠃"), // 全角スペースの 2 のほうが多い
+            ("ア。 「イ」", "⠁⠲⠀⠀⠤⠃⠤"),
+            ("ア … イ", "⠁⠀⠂⠂⠂⠀⠃"),
+            ("ア  イ", "⠁⠀⠀⠃"), // あきの決まりがない所では原文の空白のまま
+            ("ア。 ", "⠁⠲⠀"),   // 行末は原文の空白だけ
         ];
         for (src, want) in cases {
             let r = conv().translate(src).unwrap();

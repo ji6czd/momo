@@ -62,7 +62,7 @@ double_entry_prefix = "⠠⠠" # 次の文字も大文字のとき（全大文�
 "punct.jp.stop -> *" = 2
 "punct.jp.stop -> punct.jp.stop" = 0
 "punct.jp.stop -> punct.jp.close" = 0
-# 読点類（、・：％～）: あとを一マスあける。連続・句点・閉じ括弧の前は除く
+# 読点類（、・：％）: あとを一マスあける。連続・句点・閉じ括弧の前は除く
 "punct.jp.pause -> *" = 1
 "punct.jp.pause -> punct.jp.pause" = 0
 "punct.jp.pause -> punct.jp.stop" = 0
@@ -334,7 +334,11 @@ classes = ["stop", "pause", "open", "close", "inline"]
 "：" = { braille = "⠠⠤", class = "pause" }
 "％" = { braille = "⠰⠏", class = "pause" }
 "／" = { braille = "⠌", class = "pause", back = false }
+# ～ にはあえて class を付けない（2026-07-22 に pause から外した）。後ろをあけるかは
+# 文で違う（8時～17時 は続ける／あ～ そういうことか はあける）ので、読みのモデルが
+# 入れる語の切れ目に任せる。class で表からあきを入れると、データで直せなくなる
 "～" = "⠤⠤"
+"〜" = { braille = "⠤⠤", back = false } # U+301C WAVE DASH（Mac などから来る）。～ と同じく無分類
 "「" = { braille = "⠤", class = "open" }
 "」" = { braille = "⠤", class = "close" }
 "『" = { braille = "⠰⠤", class = "open" }

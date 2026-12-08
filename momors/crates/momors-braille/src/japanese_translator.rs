@@ -470,6 +470,23 @@ mod tests {
     }
 
     #[test]
+    fn wave_dash_leaves_spacing_to_text() {
+        // ～ は無分類。表からはあきを入れず、入力のスペース（読みのモデルの語の切れ目）だけが残る。
+        // 〜（U+301C）も同じ点字・同じ扱い
+        let cases = [
+            ("ア～イ", "⠁⠤⠤⠃"),
+            ("8～17", "⠼⠓⠤⠤⠼⠁⠛"),
+            ("ア～ イ", "⠁⠤⠤⠀⠃"),
+            ("ア〜イ", "⠁⠤⠤⠃"),
+            ("8〜17", "⠼⠓⠤⠤⠼⠁⠛"),
+        ];
+        for (src, want) in cases {
+            let r = conv().translate(src).unwrap();
+            assert_eq!(r.braille_text(), want, "{src}");
+        }
+    }
+
+    #[test]
     fn three_stop_marks_no_spaces() {
         // ！？！ の連続はすべて "stop -> stop" = 0。
         let r = conv().translate("！？！").unwrap();

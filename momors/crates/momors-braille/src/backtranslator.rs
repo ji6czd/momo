@@ -354,6 +354,11 @@ enum Event {
 ///   対の開き括弧が開いたままのときだけ閉じとして読む。どちらも [`BackTransState`] に持つ。
 ///   [`Self::back_translate`] / [`Self::back_translate_aligned`] は呼ぶたびに初期状態から
 ///   始めるので、行をまたぐ括弧の対応を取るには [`Self::step`] で状態を引き継ぐ。
+/// - **数字の後の ⠤**: 順変換がつなぎ符を書くのは、次のセルが数字と同じ形のときだけ。
+///   なので次が数字の形ならつなぎ符（1レツ）、数符なら数字をつなぐハイフン（03-1234）、
+///   それ以外はつなぎ符でなく、ふつうのセルとして読む（「100」の 」）。
+///   閉じ括弧の直後にア行・ラ行のかなが続くと、つなぎ符と同じ並びになるので見分けられない
+///   （「100」へ＝⠤⠼⠁⠚⠚⠤⠋ は「100エ と読む）。
 /// - **不可逆**: 順変換は漢字→かなで情報が落ちるため、復元できるのはかな表層まで。
 /// - **スコープ外**: Grade 2／UEB。
 /// - **逆引きできない文字**: 点字以外の文字（絵文字・漢字・ASCII の空白や英字など。
@@ -373,6 +378,9 @@ pub struct BrailleBackTranslator {
     digit_rev: HashMap<char, char>,
     /// ラテン文字セル → 小文字。
     latin_rev: HashMap<char, char>,
+    /// 数字と数字をつなぐ記号（英字の記号のうち、つなぎ符 ⠤ と同じ点字のもの。「-」）。
+    /// 順変換は 03-1234 の「-」を ⠤ で書き、後ろの数字にも数符を付ける。
+    digit_hyphen: Option<String>,
     // フラグセル
     digit_flag: char,
     foreign_flag: char,
@@ -438,6 +446,11 @@ impl BrailleBackTranslator {
         }
 
         let first = |s: &str| s.chars().next().unwrap_or(SPACE);
+        let explicit_exit = first(&table.flag_digit.explicit_exit);
+        let digit_hyphen = match punct_latin.get(&explicit_exit) {
+            Some(Rev::Text(text, _)) => Some(text.clone()),
+            _ => None,
+        };
 
         Self {
             jp,
@@ -445,10 +458,11 @@ impl BrailleBackTranslator {
             punct_latin,
             digit_rev,
             latin_rev,
+            digit_hyphen,
             digit_flag: first(&table.flag_digit.entry_prefix),
             foreign_flag: first(&table.flag_foreign_word.entry_prefix),
             capital_flag: first(&table.flag_capital.entry_prefix),
-            explicit_exit: first(&table.flag_digit.explicit_exit),
+            explicit_exit,
             unknown_char: BackTransUnknownCharPolicy::default(),
         }
     }
@@ -647,6 +661,10 @@ impl BrailleBackTranslator {
         if state.mode == Mode::Normal && rest == [self.foreign_flag] {
             return true;
         }
+        // 数字の後の ⠤ は、次のセルでつなぎ符かどうかが決まる
+        if state.mode == Mode::Digit && rest == [self.explicit_exit] {
+            return true;
+        }
         self.jp_prefixes
             .get(rest)
             .is_some_and(|keys| keys.iter().any(|key| self.jp_match(key, state).is_some()))
@@ -719,8 +737,19 @@ impl BrailleBackTranslator {
                     state.skip_spaces = 1;
                     (Some(",".to_owned()), 1)
                 } else if cell == self.explicit_exit {
-                    state.mode = Mode::Normal; // ⠤ による明示的終端
-                    (None, 1)
+                    // 順変換がつなぎ符 ⠤ を書くのは、次のセルが数字と同じ形のときだけ
+                    state.mode = Mode::Normal;
+                    match rest.get(1) {
+                        // 次が数字の形 → つなぎ符。次のセルはかなとして読む（1レツ）
+                        Some(next) if self.digit_rev.contains_key(next) => (None, 1),
+                        // 次が数符 → 数字と数字をつなぐハイフン（03-1234）
+                        Some(&next) if next == self.digit_flag && self.digit_hyphen.is_some() => {
+                            (self.digit_hyphen.clone(), 1)
+                        }
+                        // それ以外（行末を含む）→ つなぎ符ではない。
+                        // 通常モードで ⠤ を読み直す（「100」の 」、1～3 の ～ など）
+                        _ => (None, 0),
+                    }
                 } else {
                     // 数字でないセル → 数字モード終了、通常モードで読み直す
                     state.mode = Mode::Normal;
@@ -822,6 +851,42 @@ mod tests {
     fn digit_to_kana_no_explicit_exit() {
         // ⠐ は数字でない → 数字モード終了して濁音前置として処理
         assert_eq!(bt().back_translate("⠼⠁⠐⠡"), "1ガ");
+    }
+
+    #[test]
+    fn kagi_closes_after_digits() {
+        // 数字の後の ⠤ は、次が数字の形でなければつなぎ符でなく 」
+        let t = bt();
+        assert_eq!(t.back_translate("⠤⠼⠁⠚⠚⠤⠞"), "「100」ト");
+        assert_eq!(t.back_translate("⠤⠼⠁⠚⠚⠤"), "「100」");
+        assert_eq!(t.back_translate("⠤⠼⠁⠚⠚⠤⠀⠞"), "「100」ト");
+        // 次が数字の形（⠋＝6）ならつなぎ符。閉じは最後の ⠤
+        assert_eq!(t.back_translate("⠤⠼⠁⠚⠚⠤⠋⠴⠐⠺⠚⠤"), "「100エンゾロ」");
+    }
+
+    #[test]
+    fn hyphen_between_numbers() {
+        assert_eq!(bt().back_translate("⠼⠚⠉⠤⠼⠁⠃⠉⠙⠤⠼⠑⠋⠛⠓"), "03-1234-5678");
+    }
+
+    #[test]
+    fn digit_joiner_waits_for_next_cell() {
+        // 数字の後の ⠤ は、次のセルが来るまで確定しない
+        let t = bt();
+        let mut state = BackTransState::new();
+        for cell in "⠼⠁".chars() {
+            state = t.step(cell, state).state;
+        }
+        let r = t.step('⠤', state);
+        assert_eq!(r.text, "");
+        assert!(!r.state.is_settled());
+        assert_eq!(t.step('⠛', r.state).text, "レ");
+    }
+
+    #[test]
+    fn known_limit_close_then_a_row_kana_after_digits() {
+        // 「100」へ（へ＝エ＝⠋）は「100エ と同じ並びなので、つなぎ符と読む
+        assert_eq!(bt().back_translate("⠤⠼⠁⠚⠚⠤⠋"), "「100エ");
     }
 
     #[test]
@@ -1118,6 +1183,11 @@ mod tests {
             "1～3",
             "50％",
             "○ア",
+            "「100」ト",
+            "「100」",
+            "「100エン」",
+            "1レツ",
+            "03-1234-5678",
         ] {
             let brl = conv.translate(kana).unwrap();
             assert_eq!(
@@ -1209,6 +1279,15 @@ mod tests {
         // ⠒⠒ は → の途中だが、⠁ が来て外れたので ー・ー・ア に分かれる
         let r = bt().back_translate_aligned("⠒⠒⠁");
         assert_eq!(segs(&r), vec![(0, 1, "ー"), (1, 2, "ー"), (2, 3, "ア")]);
+    }
+
+    #[test]
+    fn aligned_digit_joiner_and_hyphen() {
+        // つなぎ符は後続の文字に吸収、ハイフンはそれだけのセグメント
+        let r = bt().back_translate_aligned("⠼⠁⠤⠛");
+        assert_eq!(segs(&r), vec![(0, 2, "1"), (2, 4, "レ")]);
+        let r = bt().back_translate_aligned("⠼⠉⠤⠼⠁");
+        assert_eq!(segs(&r), vec![(0, 2, "3"), (2, 3, "-"), (3, 5, "1")]);
     }
 
     #[test]

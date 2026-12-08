@@ -1,6 +1,6 @@
-use crate::table::{CLASS_CLOSE, CLASS_OPEN, PunctCell};
+use crate::table::{CLASS_CLOSE, CLASS_OPEN, PunctCell, foreign_quote_reading_table};
 use crate::{Result, Table};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 const SPACE: char = '⠀'; // U+2800 点字スペース
 const DECIMAL_CELL: char = '⠲'; // 数字モード中の小数点
@@ -44,21 +44,34 @@ enum Mode {
     Digit,
     /// 外来語モード（⠰ で開始）。
     Foreign,
+    /// 外国語引用符の中（⠦ で開始、⠴ で終了）。英語点字で読む。
+    Quote,
+    /// 外国語引用符の中の数字（数符 ⠼ で開始）。
+    QuoteDigit,
 }
 
-/// 外来語モード中の大文字状態。
+impl Mode {
+    fn in_quote(self) -> bool {
+        matches!(self, Mode::Quote | Mode::QuoteDigit)
+    }
+}
+
+/// 外来語モード・外国語引用符の中の大文字状態。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Capital {
     /// 小文字。
     None,
     /// 次の 1 文字だけ大文字（⠠）。
     Single,
-    /// 以降すべて大文字（⠠⠠、モード終了まで継続）。
+    /// 以降すべて大文字（⠠⠠）。外来語モードではモードの終わりまで、
+    /// 外国語引用符の中では空白・英字でない記号・大文字終止符まで。
     Double,
+    /// 大文字句符（⠠⠠⠠、外国語引用符の中）。大文字終止符まで大文字。
+    Passage,
 }
 
-/// 逆点訳の途中状態。点字フラグ（数符・外字符・大文字符）、確定を待っているセル、
-/// 開いたままの括弧を引き継ぐ。
+/// 逆点訳の途中状態。点字フラグ（数符・外字符・大文字符・外国語引用符）、
+/// 確定を待っているセル、開いたままの括弧を引き継ぐ。
 ///
 /// `Copy` なので呼び出し側（エディタ・キー入力）が各セル境界の状態を
 /// そのまま保持・キャッシュできる。
@@ -74,6 +87,8 @@ pub struct BackTransState {
     skip_spaces: u8,
     /// 開いたままの括弧。ビットは括弧の組ごと（[`Rev`] の `bit`）。
     open_pairs: u32,
+    /// 直前が空白・行頭・開き括弧か。外国語引用符の開きは、ここにしか来ない。
+    word_start: bool,
 }
 
 impl Default for BackTransState {
@@ -85,6 +100,7 @@ impl Default for BackTransState {
             pending_len: 0,
             skip_spaces: 0,
             open_pairs: 0,
+            word_start: true,
         }
     }
 }
@@ -222,6 +238,11 @@ struct JpEntry {
     symbol: bool,
 }
 
+/// 文字列の最初のセル。空なら None。
+fn first_cell(s: &str) -> Option<char> {
+    s.chars().next()
+}
+
 /// 点字セルを左右に裏返す（1↔4・2↔5・3↔6・7↔8 の点を入れ替える）。点字でなければ None。
 fn mirror_cell(c: char) -> Option<char> {
     let v = (c as u32).checked_sub(0x2800).filter(|v| *v < 0x100)?;
@@ -322,6 +343,81 @@ fn build_punct_rev(
     rev
 }
 
+/// 外国語引用符（⠦ … ⠴）の中を読む英語点字（UEB grade 1。縮約なし）。
+struct QuoteReader {
+    /// 開き・閉じ（`[flags.foreign_quote]`）。
+    open: char,
+    close: char,
+    /// 英字セル → 小文字。
+    letters: HashMap<char, char>,
+    /// 数字セル（数符のあと）→ 数字。
+    digits: HashMap<char, char>,
+    /// 記号の点字（1〜[`MAX_SEQ`] セル）→ 文字。
+    punct: HashMap<Vec<char>, String>,
+    /// `punct` の 2 セル以上の点字と大文字終止符の、途中（真の接頭辞）。
+    prefixes: HashSet<Vec<char>>,
+    /// 大文字符（⠠）。続けて 2 つで大文字語符、3 つで大文字句符になる。
+    capital: char,
+    /// 大文字終止符（⠠⠄）。
+    terminator: Vec<char>,
+    /// 数符（⠼）。
+    number: char,
+    /// grade 1 記号符（⠰）。数字の直後の a–j を英字として読ませる。
+    grade1: Option<char>,
+}
+
+impl QuoteReader {
+    fn new(open: char, close: char, ueb: &Table) -> Self {
+        let first = |s: &str| s.chars().next();
+        let letters = ueb
+            .latin
+            .iter()
+            .filter_map(|(ch, brl)| Some((first(brl)?, first(ch)?)))
+            .collect();
+        let digits = ueb
+            .digit
+            .iter()
+            .filter_map(|(ch, brl)| Some((first(brl)?, first(ch)?)))
+            .collect();
+        // 同じ点字の記号が重なれば、文字の順で最初のもの（結果を決まったものにする）
+        let mut symbols: Vec<(&String, &PunctCell)> = ueb.punct_latin.iter().collect();
+        symbols.sort_by(|a, b| a.0.cmp(b.0));
+        let mut punct: HashMap<Vec<char>, String> = HashMap::new();
+        for (ch, cell) in symbols {
+            let key: Vec<char> = cell.braille.chars().collect();
+            if !key.is_empty() && key.len() <= MAX_SEQ && !key.contains(&SPACE) && key != [close] {
+                punct.entry(key).or_insert_with(|| ch.clone());
+            }
+        }
+        let terminator: Vec<char> = ueb.capital_terminator.chars().collect();
+        let mut prefixes = HashSet::new();
+        for key in punct.keys().chain(std::iter::once(&terminator)) {
+            for n in 1..key.len() {
+                prefixes.insert(key[..n].to_vec());
+            }
+        }
+        Self {
+            open,
+            close,
+            letters,
+            digits,
+            punct,
+            prefixes,
+            capital: first(&ueb.flag_capital.entry_prefix).unwrap_or(SPACE),
+            terminator,
+            number: first(&ueb.flag_digit.entry_prefix).unwrap_or(SPACE),
+            grade1: first(&ueb.grade1_indicator),
+        }
+    }
+
+    /// `rest` の先頭で、`min_len` セル以上で当たる最も長い記号。
+    fn longest(&self, rest: &[char], min_len: usize) -> Option<(usize, &String)> {
+        (min_len..=rest.len().min(MAX_SEQ))
+            .rev()
+            .find_map(|n| self.punct.get(&rest[..n]).map(|text| (n, text)))
+    }
+}
+
 /// [`BrailleBackTranslator`] の内部で、確定した文字列とその点字の範囲を伝える。
 enum Event {
     /// 文字列が確定した。窓（保留中のセル＋新しいセル）の先頭から数えて
@@ -359,8 +455,13 @@ enum Event {
 ///   それ以外はつなぎ符でなく、ふつうのセルとして読む（「100」の 」）。
 ///   閉じ括弧の直後にア行・ラ行のかなが続くと、つなぎ符と同じ並びになるので見分けられない
 ///   （「100」へ＝⠤⠼⠁⠚⠚⠤⠋ は「100エ と読む）。
+/// - **外国語引用符**（テーブルの `[flags.foreign_quote]`、日本語１級では ⠦ … ⠴）:
+///   空白・行頭・開き括弧の直後の ⠦ から ⠴ までを、英語点字（UEB grade 1。英字・
+///   大文字符・数符・記号）で読む。⠦ ⠴ 自体は出力しない（`⠦⠠⠽⠁⠓⠕⠕⠖⠴` は Yahoo!）。
+///   それ以外の場所の ⠦ は逆引きできない文字として扱う。
 /// - **不可逆**: 順変換は漢字→かなで情報が落ちるため、復元できるのはかな表層まで。
-/// - **スコープ外**: Grade 2／UEB。
+/// - **スコープ外**: 縮約のある英語点字（Grade 2）、情報処理用点字（⠠⠦ … ⠠⠴ で囲む
+///   URL・メールアドレス）。
 /// - **逆引きできない文字**: 点字以外の文字（絵文字・漢字・ASCII の空白や英字など。
 ///   順変換の PassThrough で点字列に残った文字を含む）と未知の点字セルは、
 ///   [`BackTransUnknownCharPolicy`] に従って読み捨てる（既定）かそのまま出す。
@@ -381,6 +482,8 @@ pub struct BrailleBackTranslator {
     /// 数字と数字をつなぐ記号（英字の記号のうち、つなぎ符 ⠤ と同じ点字のもの。「-」）。
     /// 順変換は 03-1234 の「-」を ⠤ で書き、後ろの数字にも数符を付ける。
     digit_hyphen: Option<String>,
+    /// 外国語引用符の中の読み方。テーブルに `[flags.foreign_quote]` が無ければ None。
+    quote: Option<QuoteReader>,
     // フラグセル
     digit_flag: char,
     foreign_flag: char,
@@ -451,6 +554,16 @@ impl BrailleBackTranslator {
             Some(Rev::Text(text, _)) => Some(text.clone()),
             _ => None,
         };
+        // 開き・閉じが 1 セルずつであることは、テーブルの読み込みで確かめてある
+        let quote = match (
+            first_cell(&table.flag_foreign_quote.entry_prefix),
+            first_cell(&table.flag_foreign_quote.exit_suffix),
+        ) {
+            (Some(open), Some(close)) => {
+                Some(QuoteReader::new(open, close, foreign_quote_reading_table()))
+            }
+            _ => None,
+        };
 
         Self {
             jp,
@@ -459,6 +572,7 @@ impl BrailleBackTranslator {
             digit_rev,
             latin_rev,
             digit_hyphen,
+            quote,
             digit_flag: first(&table.flag_digit.entry_prefix),
             foreign_flag: first(&table.flag_foreign_word.entry_prefix),
             capital_flag: first(&table.flag_capital.entry_prefix),
@@ -632,6 +746,7 @@ impl BrailleBackTranslator {
                 if state.skip_spaces > 0 {
                     state.skip_spaces -= 1;
                     pos += 1;
+                    state.word_start = true;
                     events.push(Event::Absorb(pos));
                     continue;
                 }
@@ -643,10 +758,20 @@ impl BrailleBackTranslator {
                 break;
             }
             // 使ったセル数が 0 なら、モードだけ変えて同じ位置を読み直す
+            let opened_before = state.open_pairs;
+            let in_quote = state.mode.in_quote();
             let (text, used) = self.read(rest, &mut state);
             pos += used;
+            if used > 0 {
+                // 次のセルから見て、直前が空白か開き括弧か（外国語引用符の開きを見分ける）
+                state.word_start =
+                    rest[used - 1] == SPACE || state.open_pairs & !opened_before != 0;
+            }
             if let Some(text) = text.filter(|t| !t.is_empty()) {
                 events.push(Event::Text(text, pos));
+            } else if used > 0 && in_quote && state.mode == Mode::Normal {
+                // 外国語引用符の閉じ（⠴）は直前の語に含める
+                events.push(Event::Absorb(pos));
             }
         }
         (events, state)
@@ -656,6 +781,13 @@ impl BrailleBackTranslator {
     fn may_continue(&self, rest: &[char], state: &BackTransState) -> bool {
         if rest.len() >= MAX_SEQ {
             return false;
+        }
+        // 外国語引用符の中は英語点字の記号（⠈⠯＝& など）と大文字終止符（⠠⠄）
+        if state.mode.in_quote() {
+            return self
+                .quote
+                .as_ref()
+                .is_some_and(|q| q.prefixes.contains(rest));
         }
         // ⠰ の次に英字が来れば外来語
         if state.mode == Mode::Normal && rest == [self.foreign_flag] {
@@ -672,9 +804,14 @@ impl BrailleBackTranslator {
 
     /// 点字 `key` が今のモード・状態で当たるなら、その戻し先。
     /// 数字・外来語モードでは、複数セルの記号だけが当たる（そこでモードが終わる）。
+    /// 外国語引用符の中では当てない（閉じまで英語点字で読む）。
     fn jp_match(&self, key: &[char], state: &BackTransState) -> Option<&Rev> {
         let entry = self.jp.get(key)?;
-        let visible = state.mode == Mode::Normal || (entry.symbol && key.len() >= 2);
+        let visible = match state.mode {
+            Mode::Normal => true,
+            Mode::Digit | Mode::Foreign => entry.symbol && key.len() >= 2,
+            Mode::Quote | Mode::QuoteDigit => false,
+        };
         (visible && entry.rev.is_active(state)).then_some(&entry.rev)
     }
 
@@ -719,13 +856,16 @@ impl BrailleBackTranslator {
                     state.capital = Capital::None;
                     return (None, 1);
                 }
+                // 空白・行頭・開き括弧の直後の ⠦ → 外国語引用符
+                if state.word_start && self.quote.as_ref().is_some_and(|q| cell == q.open) {
+                    state.mode = Mode::Quote;
+                    state.capital = Capital::None;
+                    return (None, 1);
+                }
                 if let Some(rev) = self.jp_match(&rest[..1], state) {
                     return (Some(rev.emit(state)), 1);
                 }
-                // 逆引きできない文字（未知セル・点字以外）。Drop なら読み捨て
-                let text = (self.unknown_char == BackTransUnknownCharPolicy::PassThrough)
-                    .then(|| cell.to_string());
-                (text, 1)
+                (self.unknown(cell), 1)
             }
             Mode::Digit => {
                 if let Some(d) = self.digit_rev.get(&cell) {
@@ -788,7 +928,102 @@ impl BrailleBackTranslator {
                     (None, 0)
                 }
             }
+            Mode::Quote | Mode::QuoteDigit => match &self.quote {
+                Some(q) => self.read_quote(q, rest, state),
+                None => {
+                    state.mode = Mode::Normal;
+                    (None, 0)
+                }
+            },
         }
+    }
+
+    /// 外国語引用符の中を英語点字（UEB grade 1）で読む。閉じ（⠴）で日本語に戻る。
+    fn read_quote(
+        &self,
+        q: &QuoteReader,
+        rest: &[char],
+        state: &mut BackTransState,
+    ) -> (Option<String>, usize) {
+        let cell = rest[0];
+        // 英字でないものが来たら、大文字語符の効力はそこまで（大文字句符は終止符まで続く）
+        let end_capital_word = |state: &mut BackTransState| {
+            if state.capital != Capital::Passage {
+                state.capital = Capital::None;
+            }
+        };
+        if cell == q.close {
+            state.mode = Mode::Normal;
+            state.capital = Capital::None;
+            return (None, 1);
+        }
+        if cell == SPACE {
+            state.mode = Mode::Quote;
+            end_capital_word(state);
+            return (Some(" ".to_owned()), 1);
+        }
+        if state.mode == Mode::QuoteDigit {
+            if let Some(d) = q.digits.get(&cell) {
+                return (Some(d.to_string()), 1);
+            }
+            if let Some((n, text)) = q.longest(rest, 2) {
+                state.mode = Mode::Quote;
+                end_capital_word(state);
+                return (Some(text.clone()), n);
+            }
+            // 小数点・桁区切りは数字の続き（3.14、1,000）
+            if let Some(text) = q.punct.get(&rest[..1]).filter(|t| *t == "." || *t == ",") {
+                return (Some(text.clone()), 1);
+            }
+            // 数字でないセル → 数字の終わり。英字として読み直す
+            state.mode = Mode::Quote;
+            return (None, 0);
+        }
+        if !q.terminator.is_empty() && rest.starts_with(&q.terminator) {
+            state.capital = Capital::None;
+            return (None, q.terminator.len());
+        }
+        if let Some((n, text)) = q.longest(rest, 2) {
+            end_capital_word(state);
+            return (Some(text.clone()), n);
+        }
+        if cell == q.number {
+            state.mode = Mode::QuoteDigit;
+            end_capital_word(state);
+            return (None, 1);
+        }
+        if q.grade1 == Some(cell) {
+            return (None, 1);
+        }
+        if cell == q.capital {
+            state.capital = match state.capital {
+                Capital::None => Capital::Single,
+                Capital::Single => Capital::Double,
+                _ => Capital::Passage,
+            };
+            return (None, 1);
+        }
+        if let Some(l) = q.letters.get(&cell) {
+            let ch = if state.capital == Capital::None {
+                *l
+            } else {
+                l.to_ascii_uppercase()
+            };
+            if state.capital == Capital::Single {
+                state.capital = Capital::None;
+            }
+            return (Some(ch.to_string()), 1);
+        }
+        if let Some(text) = q.punct.get(&rest[..1]) {
+            end_capital_word(state);
+            return (Some(text.clone()), 1);
+        }
+        (self.unknown(cell), 1)
+    }
+
+    /// 逆引きできない文字（未知セル・点字以外）。Drop なら読み捨てる。
+    fn unknown(&self, cell: char) -> Option<String> {
+        (self.unknown_char == BackTransUnknownCharPolicy::PassThrough).then(|| cell.to_string())
     }
 }
 // ============================================================
@@ -1155,6 +1390,113 @@ mod tests {
         let r2 = t.flush(r1.state);
         assert_eq!(r2.text, "・");
         assert!(r2.state.is_settled());
+    }
+
+    // --- 外国語引用符（⠦ … ⠴）---
+    // 例は issue #3 の BES ファイル（つくば市点字広報・日本点字図書館）から
+
+    #[test]
+    fn foreign_quote_reads_english() {
+        let t = bt();
+        // ⠦ ⠴ は書かず、前後の空白は分かち書きとして残す
+        assert_eq!(t.back_translate("⠦⠠⠽⠁⠓⠕⠕⠖⠴"), "Yahoo!");
+        assert_eq!(t.back_translate("⠁⠀⠦⠠⠽⠁⠓⠕⠕⠖⠴⠀⠃"), "ア Yahoo! イ");
+        assert_eq!(
+            t.back_translate("⠦⠠⠎⠊⠝⠛⠖⠀⠠⠏⠗⠕⠙⠥⠉⠑⠙⠀⠃⠽⠀⠠⠍⠁⠗⠊⠁⠴"),
+            "Sing! Produced by Maria"
+        );
+        // 閉じの後は日本語に戻る（⠴ はまた ン）
+        assert_eq!(t.back_translate("⠦⠊⠝⠴⠀⠝⠡⠴"), "in ツカン");
+    }
+
+    #[test]
+    fn foreign_quote_after_open_bracket() {
+        let t = bt();
+        assert_eq!(t.back_translate("⠶⠦⠠⠺⠑⠃⠀⠠⠠⠕⠏⠁⠉⠴⠶"), "（Web OPAC）");
+        assert_eq!(t.back_translate("⠤⠦⠠⠠⠎⠞⠕⠗⠽⠴⠤"), "「STORY」");
+        // 句点の後の二マス（読み飛ばすあき）の後も始まり
+        assert_eq!(t.back_translate("⠁⠲⠀⠀⠦⠺⠑⠃⠴"), "ア。web");
+    }
+
+    #[test]
+    fn foreign_quote_needs_word_start() {
+        // ⠦ は空白・行頭・開き括弧の直後にしか来ない。それ以外は逆引きできない文字
+        assert_eq!(bt().back_translate("⠁⠦⠃"), "アイ");
+        assert_eq!(bt_pass().back_translate("⠁⠦⠃"), "ア⠦イ");
+        // 外字符の英字の直後も始まりではない
+        assert_eq!(bt_pass().back_translate("⠰⠁⠦⠃"), "a⠦イ");
+    }
+
+    #[test]
+    fn foreign_quote_capitals() {
+        let t = bt();
+        // 大文字符・大文字語符（英字でないもの・空白まで）
+        assert_eq!(t.back_translate("⠦⠠⠉⠓⠁⠞⠠⠠⠛⠏⠞⠴"), "ChatGPT");
+        assert_eq!(t.back_translate("⠦⠠⠠⠅⠅⠤⠍⠁⠙⠑⠴"), "KK-made");
+        assert_eq!(t.back_translate("⠦⠠⠠⠍⠎⠲⠀⠠⠠⠍⠁⠇⠇⠑⠞⠎⠴"), "MS. MALLETS");
+        assert_eq!(t.back_translate("⠦⠊⠠⠏⠓⠕⠝⠑⠂⠀⠊⠠⠏⠁⠙⠴"), "iPhone, iPad");
+        // 大文字句符は大文字終止符まで
+        assert_eq!(t.back_translate("⠦⠠⠠⠠⠁⠃⠀⠉⠙⠠⠄⠀⠑⠴"), "AB CD e");
+    }
+
+    #[test]
+    fn foreign_quote_symbols_and_digits() {
+        let t = bt();
+        // 2 セルの記号（& ＝ ⠈⠯）
+        assert_eq!(t.back_translate("⠦⠅⠝⠊⠞⠀⠈⠯⠀⠎⠑⠺⠊⠝⠛⠴"), "knit & sewing");
+        assert_eq!(t.back_translate("⠦⠉⠕⠤⠑⠝⠴"), "co-en");
+        // 数符のあと a–j は数字。小数点は数字の続き。a–j を英字に戻すのは ⠰
+        assert_eq!(t.back_translate("⠦⠼⠃⠚⠃⠋⠴"), "2026");
+        assert_eq!(t.back_translate("⠦⠼⠉⠲⠁⠙⠴"), "3.14");
+        assert_eq!(t.back_translate("⠦⠼⠁⠰⠁⠴"), "1a");
+        assert_eq!(t.back_translate("⠦⠼⠁⠭⠴"), "1x");
+        // 中の ⠦ は疑問符
+        assert_eq!(t.back_translate("⠦⠠⠺⠓⠁⠞⠦⠴"), "What?");
+    }
+
+    #[test]
+    fn foreign_quote_streams_cell_by_cell() {
+        // ⠠ は大文字終止符・ダッシュの頭なので、次のセルまで確定を待つ
+        let t = bt();
+        let mut state = BackTransState::new();
+        let mut out = String::new();
+        for cell in "⠦⠠⠁⠴".chars() {
+            let r = t.step(cell, state);
+            out.push_str(&r.text);
+            state = r.state;
+        }
+        out.push_str(&t.flush(state).text);
+        assert_eq!(out, "A");
+    }
+
+    #[test]
+    fn aligned_foreign_quote() {
+        // 開きは後の英字に、閉じは前の英字に含める
+        let r = bt().back_translate_aligned("⠁⠀⠦⠁⠃⠴⠀⠃");
+        let spans: Vec<(usize, usize, &str)> = r
+            .segments
+            .iter()
+            .map(|s| (s.cell_start, s.cell_end, s.text.as_str()))
+            .collect();
+        assert_eq!(
+            spans,
+            vec![
+                (0, 1, "ア"),
+                (1, 2, " "),
+                (2, 4, "a"),
+                (4, 6, "b"),
+                (6, 7, " "),
+                (7, 8, "イ"),
+            ]
+        );
+    }
+
+    #[test]
+    fn no_conversion_table_has_no_foreign_quote() {
+        // 無変換の表では ⠦ は数字の 8。外国語引用符を宣言していない
+        let table = crate::embedded_table("japanese_no_conversion").unwrap();
+        assert!(BrailleBackTranslator::new(table).quote.is_none());
+        assert!(bt().quote.is_some());
     }
 
     // --- 順変換との往復 ---

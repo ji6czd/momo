@@ -144,6 +144,9 @@ struct RawFlags {
     digit: FlagDef,
     foreign_word: FlagDef,
     capital: CapitalFlagDef,
+    /// 外国語引用符（開き＝entry_prefix、閉じ＝exit_suffix）。逆変換だけが使う。省略可。
+    #[serde(default)]
+    foreign_quote: FlagDef,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -355,6 +358,9 @@ pub struct Table {
     pub(crate) flag_digit: FlagDef,
     pub(crate) flag_foreign_word: FlagDef,
     pub(crate) flag_capital: CapitalFlagDef,
+    /// 外国語引用符（`[flags.foreign_quote]`）。逆変換が、開きから閉じまでを英語点字
+    /// （`foreign_quote_reading_table`）で読む。順変換は使わない。宣言が無ければ空。
+    pub(crate) flag_foreign_quote: FlagDef,
     /// クラス遷移 (from, to) → 挿入する点字スペース数。エントリ数は少ないため線形探索。
     pub(crate) transitions: Vec<(String, String, usize)>,
     /// 英語（UEB）の縮約テーブル。綴り（小文字 a–z）→ 縮約定義。
@@ -428,6 +434,17 @@ pub fn embedded_table(name: &str) -> Option<Table> {
         .cloned()
 }
 
+/// 外国語引用符の中を読む英語点字の表（組み込みの UEB grade 1）。
+///
+/// 日本語の点字文書の外国語引用符の中は、縮約のない英語点字で書かれている
+/// （issue #3 の実ファイル 4 つ・78 か所で縮約は一度も出てこない）。
+pub(crate) fn foreign_quote_reading_table() -> &'static Table {
+    EMBEDDED
+        .iter()
+        .find(|t| t.name.as_deref() == Some("english_ueb_grade1"))
+        .expect("組み込みテーブルに english_ueb_grade1 がある")
+}
+
 impl Table {
     /// TOML 文字列からテーブルを構築する。
     pub fn from_toml(toml_str: &str) -> Result<Self> {
@@ -481,6 +498,7 @@ impl Table {
                 ..FlagDef::default()
             },
             flag_foreign_word: FlagDef::default(),
+            flag_foreign_quote: FlagDef::default(),
             flag_capital: CapitalFlagDef {
                 entry_prefix: raw.indicators.capital,
                 double_entry_prefix: raw.indicators.capital_word,
@@ -532,6 +550,11 @@ impl Table {
             &[&raw.table.kana.single, &raw.table.kana.compound],
         )?;
         check_back_overlaps("latin", &punct_latin, &[&raw.table.latin])?;
+        check_foreign_quote(
+            &raw.flags.foreign_quote,
+            &punct_jp,
+            &[&raw.table.kana.single, &raw.table.kana.compound],
+        )?;
 
         Ok(Self {
             name: raw.metadata.name,
@@ -545,6 +568,7 @@ impl Table {
             flag_digit: raw.flags.digit,
             flag_foreign_word: raw.flags.foreign_word,
             flag_capital: raw.flags.capital,
+            flag_foreign_quote: raw.flags.foreign_quote,
             transitions,
             // 日本語テーブルは縮約・shortform・形態素境界を持たない
             contractions: HashMap::new(),
@@ -817,6 +841,48 @@ fn check_back_overlaps(
     Ok(())
 }
 
+/// 外国語引用符（`[flags.foreign_quote]`）を確かめる。
+///
+/// 開き・閉じはそれぞれ 1 セル。開きは日本語の文脈でかなや記号として読まれては困るので、
+/// かな・`[table.punct.jp]`（逆変換で戻すもの）の点字と同じであってはいけない。
+/// 宣言していなければ（開きが空なら）何もしない。
+fn check_foreign_quote(
+    quote: &FlagDef,
+    punct_jp: &HashMap<String, PunctCell>,
+    kana: &[&HashMap<String, String>],
+) -> Result<()> {
+    if quote.entry_prefix.is_empty() {
+        return Ok(());
+    }
+    let one_cell = |s: &str| s.chars().count() == 1 && !s.contains(BRAILLE_SPACE);
+    if !one_cell(&quote.entry_prefix) || !one_cell(&quote.exit_suffix) {
+        return Err(Error::Validation(format!(
+            "[flags.foreign_quote] 開き（entry_prefix = \"{}\"）と閉じ（exit_suffix = \"{}\"）は\
+             それぞれ点字 1 セルにしてください",
+            quote.entry_prefix, quote.exit_suffix
+        )));
+    }
+    let open = quote.entry_prefix.as_str();
+    let clash = kana
+        .iter()
+        .flat_map(|map| map.iter())
+        .find(|(_, braille)| braille.as_str() == open)
+        .map(|(ch, _)| ch.as_str())
+        .or_else(|| {
+            punct_jp
+                .iter()
+                .find(|(_, cell)| cell.back && cell.braille == open)
+                .map(|(ch, _)| ch.as_str())
+        });
+    if let Some(ch) = clash {
+        return Err(Error::Validation(format!(
+            "[flags.foreign_quote] 開き \"{open}\" が「{ch}」の点字と同じです。\
+             日本語の文脈で見分けられません"
+        )));
+    }
+    Ok(())
+}
+
 /// `[transitions]` のキー `"A -> B"` をパースして検証・正規化する。
 /// 両側はクラスパスのプレフィックス（`kana` / `punct.jp` / `punct.jp.stop` …）か
 /// ワイルドカード `*`（片側のみ）。`X.*` は `X` に短縮、`*` は空文字列に正規化する。
@@ -1067,6 +1133,48 @@ classes = ["pause"]
         );
         let err = Table::from_toml(&toml).unwrap_err();
         assert!(err.to_string().contains("ヤ"), "{err}");
+    }
+
+    /// 外国語引用符を宣言した最小テーブル。`kana` は [table.kana.single] に入る行。
+    fn quote_toml(kana: &str, open: &str, close: &str) -> String {
+        minimal_toml(&format!(
+            r#"
+{kana}
+[flags.foreign_quote]
+entry_prefix = "{open}"
+exit_suffix = "{close}"
+[table.punct]
+[table.punct.jp]
+[table.punct.latin]
+"#
+        ))
+    }
+
+    #[test]
+    fn foreign_quote_is_optional() {
+        let table = Table::from_toml(&minimal_toml(
+            "[table.punct]\n[table.punct.jp]\n[table.punct.latin]",
+        ))
+        .unwrap();
+        assert!(table.flag_foreign_quote.entry_prefix.is_empty());
+        let table = Table::from_toml(&quote_toml("", "⠦", "⠴")).unwrap();
+        assert_eq!(table.flag_foreign_quote.entry_prefix, "⠦");
+        assert_eq!(table.flag_foreign_quote.exit_suffix, "⠴");
+    }
+
+    #[test]
+    fn foreign_quote_must_be_one_cell_each() {
+        let err = Table::from_toml(&quote_toml("", "⠠⠦", "⠴")).unwrap_err();
+        assert!(err.to_string().contains("1 セル"), "{err}");
+        let err = Table::from_toml(&quote_toml("", "⠦", "")).unwrap_err();
+        assert!(err.to_string().contains("1 セル"), "{err}");
+    }
+
+    #[test]
+    fn foreign_quote_open_must_not_be_kana() {
+        // 開きがかなと同じ点字だと、日本語の文脈で見分けられない
+        let err = Table::from_toml(&quote_toml(r#""ア" = "⠁""#, "⠁", "⠴")).unwrap_err();
+        assert!(err.to_string().contains("ア"), "{err}");
     }
 
     #[test]

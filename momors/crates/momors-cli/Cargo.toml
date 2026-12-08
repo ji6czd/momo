@@ -19,6 +19,10 @@ path = "src/bin/compare_quant.rs"
 name = "momo-inspect"
 path = "src/bin/inspect.rs"
 
+[[bin]]
+name = "momo-backtrans"
+path = "src/bin/backtrans.rs"
+
 [features]
 default = ["bert"]
 # BERT 読みモード（--bert）。ONNX Runtime に依存する。ONNX Runtime の配布バイナリが無い

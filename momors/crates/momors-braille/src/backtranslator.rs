@@ -202,6 +202,24 @@ impl Rev {
         }
     }
 
+    /// 開き・閉じが同じ点字（[`Rev::Toggle`]）で、今の状態では開きとして読むことになるか。
+    fn would_open(&self, state: &BackTransState) -> bool {
+        matches!(self, Rev::Toggle { bit, .. } if state.open_pairs & bit == 0)
+    }
+
+    /// 開き・閉じが同じ点字を、開いていなくても閉じとして確定する。
+    /// 開いた括弧はないので、開閉の状態はそのまま（閉じたまま）。
+    fn emit_close(&self, state: &mut BackTransState) -> String {
+        match self {
+            Rev::Toggle { bit, close, .. } => {
+                state.open_pairs &= !bit;
+                state.skip_spaces = close.1;
+                close.0.clone()
+            }
+            _ => self.emit(state),
+        }
+    }
+
     /// 文字列を確定し、括弧の開閉と直後に読み飛ばすスペース数を `state` に書く。
     fn emit(&self, state: &mut BackTransState) -> String {
         let (text, trailing) = match self {
@@ -445,7 +463,10 @@ enum Event {
 ///   逆変換では読みのまま（①＝⠶⠼⠁⠶ は（1））。
 /// - **長い点字が先**: かな・記号は長く当たるほうを採る（⠂⠂⠂ は ッッッ でなく …）。
 ///   テーブルの記号は外字符より先に当てる（⠰⠏ は外字符＋p でなく ％）。
-/// - **括弧**: 開き・閉じが同じ点字（「」＝⠤）は、開いたままなら閉じとして読む。
+/// - **括弧**: 開き・閉じが同じ点字（「」＝⠤、（）＝⠶）は、開いたままなら閉じとして読む。
+///   開いていなくても、後ろが空白か入力の終わりなら閉じとして読む（開き括弧の後ろは
+///   あけず、最後にも置かない。前の行・段落で開いた括弧がここで閉じている）。そのため
+///   開きになりうる ⠤ ⠶ は、次のセルまで確定を待つ。
 ///   複数セルの閉じ括弧（』＝⠤⠆）は、ほかの読み方（」＋ヰ）と区別できないので、
 ///   対の開き括弧が開いたままのときだけ閉じとして読む。どちらも [`BackTransState`] に持つ。
 ///   [`Self::back_translate`] / [`Self::back_translate_aligned`] は呼ぶたびに初期状態から
@@ -797,6 +818,15 @@ impl BrailleBackTranslator {
         if state.mode == Mode::Digit && rest == [self.explicit_exit] {
             return true;
         }
+        // 開きとして読むことになる 1 マスの括弧は、次のセルが空白なら閉じ
+        if state.mode == Mode::Normal
+            && rest.len() == 1
+            && self
+                .jp_match(rest, state)
+                .is_some_and(|r| r.would_open(state))
+        {
+            return true;
+        }
         self.jp_prefixes
             .get(rest)
             .is_some_and(|keys| keys.iter().any(|key| self.jp_match(key, state).is_some()))
@@ -863,6 +893,12 @@ impl BrailleBackTranslator {
                     return (None, 1);
                 }
                 if let Some(rev) = self.jp_match(&rest[..1], state) {
+                    // 開きとして読むことになる 1 マスの括弧（「」の ⠤、（）の ⠶）でも、
+                    // 後ろが空白か入力の終わりなら閉じ。開き括弧の後ろはあけず、最後にも
+                    // 置かないので（前の行・段落で開いた括弧が、ここで閉じている）
+                    if rev.would_open(state) && rest.get(1).is_none_or(|&c| c == SPACE) {
+                        return (Some(rev.emit_close(state)), 1);
+                    }
                     return (Some(rev.emit(state)), 1);
                 }
                 (self.unknown(cell), 1)
@@ -1210,7 +1246,54 @@ mod tests {
         let r = t.step('⠤', state);
         assert_eq!(r.text, "");
         assert_eq!(t.flush(r.state).text, "」");
-        assert_eq!(t.back_translate("⠤"), "「");
+        // 状態を引き継げば ⠤ は閉じ（ア」イ）、back_translate は初期状態から（ア「イ）
+        let mut state = BackTransState::new();
+        for cell in "⠤⠁".chars() {
+            state = t.step(cell, state).state;
+        }
+        let mut out = String::new();
+        for cell in "⠁⠤⠃".chars() {
+            let r = t.step(cell, state);
+            out.push_str(&r.text);
+            state = r.state;
+        }
+        out.push_str(&t.flush(state).text);
+        assert_eq!(out, "ア」イ");
+        assert_eq!(t.back_translate("⠁⠤⠃"), "ア「イ");
+    }
+
+    #[test]
+    fn unopened_bracket_before_space_or_end_closes() {
+        // 前の行・段落で開いた括弧の閉じ（issue #3）。開き括弧の後ろはあけず、最後にも置かない
+        let t = bt();
+        assert_eq!(t.back_translate("⠐⠕⠜⠤"), "ダヨ」");
+        assert_eq!(t.back_translate("⠁⠃⠤⠀⠉⠋"), "アイ」ウエ");
+        assert_eq!(t.back_translate("⠁⠶"), "ア）");
+        assert_eq!(t.back_translate("⠁⠶⠀⠃"), "ア）イ");
+        // 閉じたあとの ⠤ は開き
+        assert_eq!(t.back_translate("⠁⠤⠀⠤⠃⠤"), "ア」「イ」");
+        // 後ろが文字なら今までどおり開き（」ノ のような続け書きは、接頭語に続く開きと
+        // 見分けられないので読み分けない）
+        assert_eq!(t.back_translate("⠁⠤⠎"), "ア「ノ");
+        assert_eq!(t.back_translate("⠁⠶⠃"), "ア（イ");
+        // 点字の空白でない文字（ASCII の空白）は空白と見なさない
+        assert_eq!(t.back_translate("⠁⠤ ⠃"), "ア「イ");
+    }
+
+    #[test]
+    fn unopened_bracket_waits_for_next_cell() {
+        // 開きになりうる ⠶ は次のセルまで確定を待つ（⠤ は ～＝⠤⠤ の頭でもあるので元から待つ）
+        let t = bt();
+        let r = t.step('⠶', BackTransState::new());
+        assert_eq!(r.text, "");
+        assert_eq!(t.step('⠃', r.state).text, "（イ");
+        assert_eq!(t.step(SPACE, r.state).text, "）");
+        assert_eq!(t.flush(r.state).text, "）");
+        // 開いていれば待たずに閉じ
+        let open = t.step('⠃', r.state).state;
+        let r = t.step('⠶', open);
+        assert_eq!(r.text, "）");
+        assert!(r.state.is_settled());
     }
 
     // --- 複数セルの記号（長く当たるほうを採る） ---

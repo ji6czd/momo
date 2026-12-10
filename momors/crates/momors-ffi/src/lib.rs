@@ -2128,7 +2128,7 @@ mod tests {
     #[test]
     fn doc_write_brl_codes_drop_page_format() {
         // ヘッダあり・行幅 3。段落1は行幅を超える（.brf なら折り返す）、
-        // 段落2は強制改行を含む。.brl は見出しも折返しも書かず、強制改行は点字スペースに。
+        // 段落2は強制改行を含む。.brl は見出しも折返しも書かず、強制改行の前後はそのままつなぐ。
         // 7=大文字 / 8=小文字 / 9=Unicode（.brf の 4〜6 と同じ並び）。
         let builder = momo_doc_builder_new(3, 22, true, 1, 0, std::ptr::null());
         for (content, logical_end) in [("⠁⠃⠀⠉⠙", true), ("⠑", false), ("⠋", true)] {
@@ -2136,9 +2136,9 @@ mod tests {
             momo_doc_builder_add_line(builder, line.as_ptr(), logical_end);
         }
         let doc = momo_doc_builder_build(builder);
-        assert_eq!(write_doc(doc, 7), b"AB CD\nE F\n");
-        assert_eq!(write_doc(doc, 8), b"ab cd\ne f\n");
-        assert_eq!(write_doc(doc, 9), "⠁⠃⠀⠉⠙\n⠑⠀⠋\n".as_bytes());
+        assert_eq!(write_doc(doc, 7), b"AB CD\nEF\n");
+        assert_eq!(write_doc(doc, 8), b"ab cd\nef\n");
+        assert_eq!(write_doc(doc, 9), "⠁⠃⠀⠉⠙\n⠑⠋\n".as_bytes());
         momo_doc_free(doc as *mut _);
     }
 

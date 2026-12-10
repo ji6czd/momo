@@ -9,9 +9,6 @@ use crate::document::{BrailleDocument, ParagraphEntry};
 use crate::formatter::render;
 use momors_braille_format::{CellEncoding, PageSeparation};
 
-/// 点字のスペース（U+2800）。
-const BLANK: char = '⠀';
-
 /// ドキュメントの出力形式。
 pub enum OutputFormat {
     /// ページごとに区切った点字テキスト。拡張子: `.brf`
@@ -26,8 +23,9 @@ pub enum OutputFormat {
     /// ページ書式を持たない点字テキスト。拡張子: `.brl`
     ///
     /// 1 段落を 1 行にし、段落の間を LF で区切る（空の段落は空行）。折返しも段落内の
-    /// 強制改行も持たず、強制改行は点字スペース（U+2800）1 マスに置き換える（つなぎ目の
-    /// どちらかが既にスペースなら足さない＝BES の折返しで行末に残ったスペースを二重にしない）。
+    /// 強制改行も持たず、その前後はスペースを足さずにそのままつなぐ。BES の折返しは、あける所
+    /// なら行末に点字スペースを残すので、スペースがないのは語の途中やかっこの前など、
+    /// もともとあけない所である。
     /// ページヘッダ・改ページ・フォームフィードは書かない。行末の点字スペースは落とす。
     /// セルの符号化は [`CellEncoding`] で選ぶ（[`BrailleText`](Self::BrailleText) と同じ）。
     UnformattedText { encoding: CellEncoding },
@@ -71,13 +69,6 @@ fn write_unformatted_text(doc: &BrailleDocument, encoding: CellEncoding) -> Vec<
             continue; // 改ページは書かない
         };
         for seg in segments {
-            let joins_with_blank = !line.is_empty()
-                && !seg.content.is_empty()
-                && !line.ends_with(BLANK)
-                && !seg.content.starts_with(BLANK);
-            if joins_with_blank {
-                line.push(BLANK);
-            }
             line.push_str(&seg.content);
             pending = true;
             if seg.logical_end {
@@ -278,12 +269,12 @@ mod tests {
     }
 
     #[test]
-    fn unformatted_text_joins_line_breaks_with_one_blank() {
+    fn unformatted_text_joins_line_breaks_as_they_are() {
         let d = BrailleDocument {
             paragraphs: vec![
-                // 段落内の強制改行 → 点字スペース 1 マス。
-                text(&[("⠁⠃", false), ("⠉", true)]),
-                // つなぎ目に既にスペースがあれば足さない（BES の折返しの行末スペース）。
+                // 行末にスペースがなければ、もともとあけない所。足さずにつなぐ（19ニチ｜（モク））。
+                text(&[("⠼⠁⠊⠇⠗", false), ("⠶⠾⠩⠶", true)]),
+                // あける所では、折返しの行末に残ったスペースがそのままあきになる。
                 text(&[("⠙⠀", false), ("⠑", false), ("⠀⠋", true)]),
                 // 段落の途中の改ページはまたいでつなぐ。改ページそのものは書かない。
                 text(&[("⠛", false)]),
@@ -296,7 +287,7 @@ mod tests {
         };
         assert_eq!(
             String::from_utf8(brl(&d, CellEncoding::Unicode)).unwrap(),
-            "⠁⠃⠀⠉\n⠙⠀⠑⠀⠋\n⠛⠀⠓\n⠊\n"
+            "⠼⠁⠊⠇⠗⠶⠾⠩⠶\n⠙⠀⠑⠀⠋\n⠛⠓\n⠊\n"
         );
     }
 

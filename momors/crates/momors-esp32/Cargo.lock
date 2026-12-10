@@ -626,7 +626,7 @@ dependencies = [
 
 [[package]]
 name = "momors-core"
-version = "0.14.0"
+version = "0.15.0"
 dependencies = [
  "byteorder",
  "thiserror 2.0.21",
@@ -634,7 +634,7 @@ dependencies = [
 
 [[package]]
 name = "momors-esp32"
-version = "0.14.0"
+version = "0.15.0"
 dependencies = [
  "embuild",
  "esp-idf-sys",

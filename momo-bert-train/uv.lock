@@ -463,7 +463,7 @@ wheels = [
 
 [[package]]
 name = "momo-bert-train"
-version = "0.14.0"
+version = "0.15.0"
 source = { editable = "." }
 dependencies = [
     { name = "momo-train" },
@@ -490,7 +490,7 @@ requires-dist = [
 
 [[package]]
 name = "momo-train"
-version = "0.14.0"
+version = "0.15.0"
 source = { editable = "../momo-train" }
 dependencies = [
     { name = "joblib" },
@@ -514,7 +514,7 @@ dev = [{ name = "pytest", specifier = ">=9.0.2" }]
 
 [[package]]
 name = "momors-py"
-version = "0.14.0"
+version = "0.15.0"
 source = { directory = "../momors/crates/momors-pyo3" }
 
 [[package]]

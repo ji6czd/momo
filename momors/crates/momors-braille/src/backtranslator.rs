@@ -8,8 +8,12 @@ const COMMA_CELL: char = '⠄'; // 数字モード中の桁区切り
 
 /// 逆引きする点字の最大セル数。これより長い記号は逆引きしない。
 const MAX_SEQ: usize = 4;
-/// 確定を待って保留できるセル数（最長の点字の一つ手前まで）。
-const MAX_PENDING: usize = MAX_SEQ - 1;
+/// 確定を待って保留できるセル数。長い点字は一つ手前（`MAX_SEQ - 1`）まで、括弧は
+/// 後ろに続く空白の先を見るのでそれより長く待つ（[`toggle_side`]）。
+const MAX_PENDING: usize = 8;
+/// 括弧の中がこの数以上の空白だけなら、後ろに何が来ても空の括弧（試験問題の空欄など）。
+/// 閉じ括弧と次の開き括弧の間は、これほどあけない。
+const EMPTY_BRACKET_BLANKS: usize = 3;
 
 // ============================================================
 // 逆引きできない文字の扱い
@@ -88,7 +92,10 @@ pub struct BackTransState {
     /// 開いたままの括弧。ビットは括弧の組ごと（[`Rev`] の `bit`）。
     open_pairs: u32,
     /// 直前が空白・行頭・開き括弧か。外国語引用符の開きは、ここにしか来ない。
+    /// 閉じ括弧は、空の括弧（[`Self::empty_pair`]）でなければ、ここには来ない。
     word_start: bool,
+    /// 開いてから空白しか来ていない括弧のビット（なければ 0）。
+    empty_pair: u32,
 }
 
 impl Default for BackTransState {
@@ -101,6 +108,7 @@ impl Default for BackTransState {
             skip_spaces: 0,
             open_pairs: 0,
             word_start: true,
+            empty_pair: 0,
         }
     }
 }
@@ -202,39 +210,21 @@ impl Rev {
         }
     }
 
-    /// 開き・閉じが同じ点字（[`Rev::Toggle`]）で、今の状態では開きとして読むことになるか。
-    fn would_open(&self, state: &BackTransState) -> bool {
-        matches!(self, Rev::Toggle { bit, .. } if state.open_pairs & bit == 0)
-    }
-
-    /// 開き・閉じが同じ点字を、開いていなくても閉じとして確定する。
-    /// 開いた括弧はないので、開閉の状態はそのまま（閉じたまま）。
-    fn emit_close(&self, state: &mut BackTransState) -> String {
-        match self {
-            Rev::Toggle { bit, close, .. } => {
-                state.open_pairs &= !bit;
-                state.skip_spaces = close.1;
-                close.0.clone()
-            }
-            _ => self.emit(state),
-        }
-    }
-
     /// 文字列を確定し、括弧の開閉と直後に読み飛ばすスペース数を `state` に書く。
     fn emit(&self, state: &mut BackTransState) -> String {
         let (text, trailing) = match self {
             Rev::Text(text, trailing) => (text, *trailing),
-            Rev::Toggle { bit, open, close } => {
-                let r = if state.open_pairs & bit != 0 {
-                    close
+            Rev::Toggle { bit, .. } => {
+                let side = if state.open_pairs & bit != 0 {
+                    Side::Close
                 } else {
-                    open
+                    Side::Open
                 };
-                state.open_pairs ^= bit;
-                (&r.0, r.1)
+                return self.emit_side(side, state);
             }
             Rev::Open { bit, text } => {
                 state.open_pairs |= bit;
+                state.empty_pair = *bit;
                 (&text.0, text.1)
             }
             Rev::Close { bit, text, .. } => {
@@ -244,6 +234,73 @@ impl Rev {
         };
         state.skip_spaces = trailing;
         text.clone()
+    }
+
+    /// 開き・閉じが同じ点字（[`Rev::Toggle`]）を、`side` の側として確定する。
+    fn emit_side(&self, side: Side, state: &mut BackTransState) -> String {
+        let Rev::Toggle { bit, open, close } = self else {
+            return self.emit(state);
+        };
+        let (text, trailing) = match side {
+            Side::Open => {
+                state.open_pairs |= bit;
+                state.empty_pair = *bit;
+                open
+            }
+            Side::Close => {
+                state.open_pairs &= !bit;
+                close
+            }
+        };
+        state.skip_spaces = *trailing;
+        text.clone()
+    }
+}
+
+/// 括弧の開き・閉じ。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Side {
+    Open,
+    Close,
+}
+
+/// 開き・閉じが同じ点字の括弧 `rest[0]`（「」＝⠤、（）＝⠶）を、開き・閉じのどちらに読むか。
+/// `bit` はその括弧のビット、`empty_pair` は開いてから空白しか来ていない括弧のビット。
+///
+/// 続きを見ないと決まらないときは 2 つ目の値が false で、1 つ目は入力がそこで
+/// 終わる（または待てる長さを超えた）ときの読み方。
+fn toggle_side(rest: &[char], bit: u32, empty_pair: u32, state: &BackTransState) -> (Side, bool) {
+    // 開いてから空白しか来ていない → 空の括弧（⠶⠀⠶）の閉じ
+    if empty_pair == bit {
+        return (Side::Close, true);
+    }
+    let open = state.open_pairs & bit != 0;
+    // 閉じ括弧の前はあけない（句読点の後でも）ので、空白・行頭の後は開き。
+    // 開いたままのはずでも、その前のどこかで読み違えている。別の括弧を開いた直後
+    // （`empty_pair` がある）だけは、その開きのほうが読み違いかもしれないので決めつけない
+    if state.word_start && !(open && empty_pair != 0) {
+        return match rest.get(1) {
+            Some(_) => (Side::Open, true),
+            // 入力の最後に開き括弧は来ない
+            None => (Side::Close, false),
+        };
+    }
+    if open {
+        return (Side::Close, true);
+    }
+    // 文字の後で、開いていない。後ろが空白か入力の終わりなら、前の行・段落で開いた括弧の
+    // 閉じ。ただし、空白だけをはさんで同じ括弧が閉じていれば、空の括弧の開き
+    let blanks = rest[1..].iter().take_while(|&&c| c == SPACE).count();
+    match rest.get(1 + blanks) {
+        None => (Side::Close, false),
+        Some(_) if blanks == 0 => (Side::Open, true),
+        Some(&c) if c != rest[0] => (Side::Close, true),
+        Some(_) if blanks >= EMPTY_BRACKET_BLANKS => (Side::Open, true),
+        Some(_) => match rest.get(2 + blanks) {
+            None => (Side::Open, false),
+            Some(&SPACE) => (Side::Open, true),
+            Some(_) => (Side::Close, true),
+        },
     }
 }
 
@@ -463,10 +520,13 @@ enum Event {
 ///   逆変換では読みのまま（①＝⠶⠼⠁⠶ は（1））。
 /// - **長い点字が先**: かな・記号は長く当たるほうを採る（⠂⠂⠂ は ッッッ でなく …）。
 ///   テーブルの記号は外字符より先に当てる（⠰⠏ は外字符＋p でなく ％）。
-/// - **括弧**: 開き・閉じが同じ点字（「」＝⠤、（）＝⠶）は、開いたままなら閉じとして読む。
-///   開いていなくても、後ろが空白か入力の終わりなら閉じとして読む（開き括弧の後ろは
-///   あけず、最後にも置かない。前の行・段落で開いた括弧がここで閉じている）。そのため
-///   開きになりうる ⠤ ⠶ は、次のセルまで確定を待つ。
+/// - **括弧**: 開き・閉じが同じ点字（「」＝⠤、（）＝⠶）は、空白・行頭・開き括弧の直後なら
+///   開きとして読む（閉じ括弧の前はあけない）。文字の直後なら、開いたままのときは閉じ、
+///   開いていないときは、後ろが空白か入力の終わりなら閉じ（前の行・段落で開いた括弧が
+///   ここで閉じている）、文字なら開き。例外は中が空白だけの括弧（⠶⠀⠶）で、開きと閉じの
+///   組として読む。入力の最後の ⠤ ⠶ は、空白の直後でも閉じ。そのため、開いていない
+///   ⠤ ⠶ は次のセルまで、文字の直後なら後ろの空白の先が分かるまで、確定を待つ
+///   （最大で [`MAX_PENDING`] セル）。
 ///   複数セルの閉じ括弧（』＝⠤⠆）は、ほかの読み方（」＋ヰ）と区別できないので、
 ///   対の開き括弧が開いたままのときだけ閉じとして読む。どちらも [`BackTransState`] に持つ。
 ///   [`Self::back_translate`] / [`Self::back_translate_aligned`] は呼ぶたびに初期状態から
@@ -779,14 +839,18 @@ impl BrailleBackTranslator {
                 break;
             }
             // 使ったセル数が 0 なら、モードだけ変えて同じ位置を読み直す
-            let opened_before = state.open_pairs;
+            let empty_pair = state.empty_pair;
             let in_quote = state.mode.in_quote();
             let (text, used) = self.read(rest, &mut state);
             pos += used;
+            // 次のセルから見て、直前が空白か開き括弧か（外国語引用符と括弧の開きを見分ける）
+            let opened = state.empty_pair != 0;
+            let blank = used > 0 && rest[used - 1] == SPACE;
             if used > 0 {
-                // 次のセルから見て、直前が空白か開き括弧か（外国語引用符の開きを見分ける）
-                state.word_start =
-                    rest[used - 1] == SPACE || state.open_pairs & !opened_before != 0;
+                state.word_start = blank || opened;
+            }
+            if !opened && (used == 0 || blank) {
+                state.empty_pair = empty_pair;
             }
             if let Some(text) = text.filter(|t| !t.is_empty()) {
                 events.push(Event::Text(text, pos));
@@ -800,6 +864,14 @@ impl BrailleBackTranslator {
 
     /// `rest` は、続きが来れば今のモードで当てる長い点字になりうるか。
     fn may_continue(&self, rest: &[char], state: &BackTransState) -> bool {
+        // 文字の後の開いていない括弧は、後ろに続く空白の先を見て開き・閉じが決まる
+        if state.mode == Mode::Normal
+            && rest.len() <= MAX_PENDING
+            && let Some(Rev::Toggle { bit, .. }) = self.jp_match(&rest[..1], state)
+            && !toggle_side(rest, *bit, state.empty_pair, state).1
+        {
+            return true;
+        }
         if rest.len() >= MAX_SEQ {
             return false;
         }
@@ -816,15 +888,6 @@ impl BrailleBackTranslator {
         }
         // 数字の後の ⠤ は、次のセルでつなぎ符かどうかが決まる
         if state.mode == Mode::Digit && rest == [self.explicit_exit] {
-            return true;
-        }
-        // 開きとして読むことになる 1 マスの括弧は、次のセルが空白なら閉じ
-        if state.mode == Mode::Normal
-            && rest.len() == 1
-            && self
-                .jp_match(rest, state)
-                .is_some_and(|r| r.would_open(state))
-        {
             return true;
         }
         self.jp_prefixes
@@ -861,6 +924,8 @@ impl BrailleBackTranslator {
     /// 使ったセル数が 0 のときは、モードを通常に戻したので同じ位置を読み直す。
     fn read(&self, rest: &[char], state: &mut BackTransState) -> (Option<String>, usize) {
         let cell = rest[0];
+        // 括弧を開けば書き直される。空白なら [`Self::run`] が戻す
+        let empty_pair = std::mem::take(&mut state.empty_pair);
         // 複数セルの記号（数字・外来語モードでも当て、そこでモードを終える）
         if let Some((n, rev)) = self.longest(rest, state, 2) {
             state.mode = Mode::Normal;
@@ -893,13 +958,14 @@ impl BrailleBackTranslator {
                     return (None, 1);
                 }
                 if let Some(rev) = self.jp_match(&rest[..1], state) {
-                    // 開きとして読むことになる 1 マスの括弧（「」の ⠤、（）の ⠶）でも、
-                    // 後ろが空白か入力の終わりなら閉じ。開き括弧の後ろはあけず、最後にも
-                    // 置かないので（前の行・段落で開いた括弧が、ここで閉じている）
-                    if rev.would_open(state) && rest.get(1).is_none_or(|&c| c == SPACE) {
-                        return (Some(rev.emit_close(state)), 1);
-                    }
-                    return (Some(rev.emit(state)), 1);
+                    let text = match rev {
+                        Rev::Toggle { bit, .. } => {
+                            let (side, _) = toggle_side(rest, *bit, empty_pair, state);
+                            rev.emit_side(side, state)
+                        }
+                        _ => rev.emit(state),
+                    };
+                    return (Some(text), 1);
                 }
                 (self.unknown(cell), 1)
             }
@@ -1264,39 +1330,88 @@ mod tests {
 
     #[test]
     fn unopened_bracket_before_space_or_end_closes() {
-        // 前の行・段落で開いた括弧の閉じ（issue #3）。開き括弧の後ろはあけず、最後にも置かない
+        // 前の行・段落で開いた括弧の閉じ（issue #3）
         let t = bt();
         assert_eq!(t.back_translate("⠐⠕⠜⠤"), "ダヨ」");
         assert_eq!(t.back_translate("⠁⠃⠤⠀⠉⠋"), "アイ」ウエ");
         assert_eq!(t.back_translate("⠁⠶"), "ア）");
         assert_eq!(t.back_translate("⠁⠶⠀⠃"), "ア）イ");
-        // 閉じたあとの ⠤ は開き
+        // 閉じたあとの ⠤ は開き。間が 2 マスでも同じ
         assert_eq!(t.back_translate("⠁⠤⠀⠤⠃⠤"), "ア」「イ」");
+        assert_eq!(t.back_translate("⠁⠶⠀⠀⠶⠃⠶"), "ア） （イ）");
         // 後ろが文字なら今までどおり開き（」ノ のような続け書きは、接頭語に続く開きと
         // 見分けられないので読み分けない）
         assert_eq!(t.back_translate("⠁⠤⠎"), "ア「ノ");
         assert_eq!(t.back_translate("⠁⠶⠃"), "ア（イ");
+        // 最後に開きは来ないので、空白の後でも閉じ
+        assert_eq!(t.back_translate("⠤⠅⠜⠀⠤"), "「ナヨ 」");
         // 点字の空白でない文字（ASCII の空白）は空白と見なさない
         assert_eq!(t.back_translate("⠁⠤ ⠃"), "ア「イ");
     }
 
     #[test]
-    fn unopened_bracket_waits_for_next_cell() {
-        // 開きになりうる ⠶ は次のセルまで確定を待つ（⠤ は ～＝⠤⠤ の頭でもあるので元から待つ）
+    fn bracket_after_space_or_line_start_opens() {
         let t = bt();
+        // 開き括弧の後ろをあけて書いた会話
+        assert_eq!(t.back_translate("⠀⠀⠤⠀⠂⠂⠂⠉⠴⠤"), "  「 …ウン」");
+        // 開いたままのはずでも、空白の後なら開き。つなぎ符 ⠤ を開きと読み違えても、
+        // 次の「空白＋括弧」で立ち直る（オ-レツノ 「ホ」ト）
+        assert_eq!(t.back_translate("⠊⠤⠛⠝⠎⠀⠤⠮⠤⠞"), "オ「レツノ 「ホ」ト");
+        assert_eq!(t.back_translate("⠶⠁⠀⠶⠃⠶"), "（ア （イ）");
+        // 開き括弧の直後も、まだ開いていない括弧なら開き、開いている括弧なら閉じ
+        assert_eq!(t.back_translate("⠤⠶⠁⠶⠃⠤"), "「（ア）イ」");
+        assert_eq!(t.back_translate("⠤⠁⠶⠤⠞"), "「ア（」ト");
+    }
+
+    #[test]
+    fn empty_bracket_is_a_pair() {
+        let t = bt();
+        // 記号の説明（issue #3）
+        assert_eq!(t.back_translate("⠿⠶⠀⠶⠀⠞"), "メ（ ）ト");
+        assert_eq!(t.back_translate("⠿⠤⠀⠤⠀⠞"), "メ「 」ト");
+        assert_eq!(t.back_translate("⠿⠶⠀⠶"), "メ（ ）");
+        assert_eq!(t.back_translate("⠿⠶⠀⠀⠀⠶⠀⠞"), "メ（   ）ト");
+        // 空白の後なら、閉じの後ろが文字でも組になる
+        assert_eq!(t.back_translate("⠀⠶⠀⠶⠅⠃"), " （ ）ナイ");
+        // 空欄（3 マス以上）は、文字にはさまれていても組になる
+        assert_eq!(t.back_translate("⠿⠶⠀⠀⠀⠶⠞"), "メ（   ）ト");
+        // 開きと閉じの点字が違う括弧
+        assert_eq!(t.back_translate("⠿⠰⠤⠀⠤⠆⠇"), "メ『 』ニ");
+        // 待てる長さを超えてあけば、閉じと見る
+        assert_eq!(t.back_translate("⠁⠶⠀⠀⠀⠀⠀⠀⠀⠀⠀⠃"), "ア）        イ");
+    }
+
+    #[test]
+    fn unopened_bracket_waits_for_what_follows() {
+        let t = bt();
+        // 行頭・空白の後の ⠶ は、次のセルが来れば開き、来なければ閉じ
         let r = t.step('⠶', BackTransState::new());
         assert_eq!(r.text, "");
         assert_eq!(t.step('⠃', r.state).text, "（イ");
-        assert_eq!(t.step(SPACE, r.state).text, "）");
+        assert_eq!(t.step(SPACE, r.state).text, "（ ");
         assert_eq!(t.flush(r.state).text, "）");
+        // 文字の後で開いていない ⠶ は待つ
+        let a = t.step('⠁', BackTransState::new()).state;
+        let r = t.step('⠶', a);
+        assert_eq!(r.text, "");
+        assert_eq!(t.step('⠃', r.state).text, "（イ");
+        assert_eq!(t.flush(r.state).text, "）");
+        // 空白が続く間も、その先が分かるまで待つ
+        let r = t.step(SPACE, r.state);
+        assert_eq!(r.text, "");
+        assert_eq!(t.flush(r.state).text, "）");
+        assert_eq!(t.step('⠃', r.state).text, "）イ");
+        let r = t.step('⠶', r.state);
+        assert_eq!(r.text, "");
+        assert_eq!(t.flush(r.state).text, "（ ）");
+        assert_eq!(t.step(SPACE, r.state).text, "（ ）");
+        assert_eq!(t.step('⠃', r.state).text, "）（イ");
         // 開いていれば待たずに閉じ
-        let open = t.step('⠃', r.state).state;
+        let open = t.step('⠃', t.step('⠶', a).state).state;
         let r = t.step('⠶', open);
         assert_eq!(r.text, "）");
         assert!(r.state.is_settled());
     }
-
-    // --- 複数セルの記号（長く当たるほうを採る） ---
 
     #[test]
     fn two_cell_brackets() {

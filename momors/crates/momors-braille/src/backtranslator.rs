@@ -98,6 +98,9 @@ pub struct BackTransState {
     word_start: bool,
     /// 開いてから空白しか来ていない括弧のビット（なければ 0）。
     empty_pair: u32,
+    /// 数字・外来語モードで、直前が数字・英字でなく記号（小数点など）か。
+    /// 記号の後の ⠤ はつなぎ符でもハイフンでもない（2.「… のような番号の後の開き）。
+    after_mark: bool,
 }
 
 impl Default for BackTransState {
@@ -111,6 +114,7 @@ impl Default for BackTransState {
             open_pairs: 0,
             word_start: true,
             empty_pair: 0,
+            after_mark: false,
         }
     }
 }
@@ -533,9 +537,9 @@ enum Event {
 ///   対の開き括弧が開いたままのときだけ閉じとして読む。どちらも [`BackTransState`] に持つ。
 ///   [`Self::back_translate`] / [`Self::back_translate_aligned`] は呼ぶたびに初期状態から
 ///   始めるので、行をまたぐ括弧の対応を取るには [`Self::step`] で状態を引き継ぐ。
-/// - **数字の後の ⠤**: 順変換がつなぎ符を書くのは、次のセルが数字と同じ形のときだけ。
-///   なので次が数字の形ならつなぎ符（1レツ）、数符なら数字をつなぐハイフン（03-1234）、
-///   それ以外はつなぎ符でなく、ふつうのセルとして読む（「100」の 」）。
+/// - **数字の後の ⠤**: 次が数字の形ならつなぎ符（1レツ）、数符か ⠰＋英字ならハイフン
+///   （03-1234、3-A）。ほかのかなの前にはつなぎ符を書かないので、「 が開いていなくても、
+///   前の行で開いた括弧の閉じと読む（…2023」カラ）。それ以外はふつうのセルとして読む。
 ///   閉じ括弧の直後にア行・ラ行のかなが続くと、つなぎ符と同じ並びになるので見分けられない
 ///   （「100」へ＝⠤⠼⠁⠚⠚⠤⠋ は「100エ と読む）。
 /// - **英語の後の ⠤**: 外字符の英字・外国語引用符の直後の ⠤ は、次が ⠰＋英字か数符なら
@@ -568,7 +572,7 @@ pub struct BrailleBackTranslator {
     digit_rev: HashMap<char, char>,
     /// ラテン文字セル → 小文字。
     latin_rev: HashMap<char, char>,
-    /// 数字と数字をつなぐ記号（英字の記号のうち、つなぎ符 ⠤ と同じ点字のもの。「-」）。
+    /// 数字の後で、数字・英字をつなぐ記号（英字の記号のうち、つなぎ符 ⠤ と同じ点字のもの。「-」）。
     /// 順変換は 03-1234 の「-」を ⠤ で書き、後ろの数字にも数符を付ける。
     digit_hyphen: Option<String>,
     /// 外国語引用符の中の読み方。テーブルに `[flags.foreign_quote]` が無ければ None。
@@ -904,15 +908,21 @@ impl BrailleBackTranslator {
         if state.mode == Mode::Normal && rest == [self.foreign_flag] {
             return true;
         }
-        // 英語の後の ⠤ は、次のセル（⠰ ならその次）でつなぎ符かどうかが決まる
-        if let Some(exit) = self.latin_exit(state.mode)
-            && (rest == [exit] || rest == [exit, self.foreign_flag])
-        {
-            return true;
-        }
-        // 数字の後の ⠤ は、次のセルでつなぎ符かどうかが決まる
-        if state.mode == Mode::Digit && rest == [self.explicit_exit] {
-            return true;
+        // 数字・英語の後の ⠤ は、次のセルでつなぎ符・ハイフン・括弧のどれかが決まる。
+        // 次が ⠰（外字符か 、）や、2 セルのかな（ガ＝⠐⠡）の頭なら、その次まで見る
+        let exit = match state.mode {
+            Mode::Digit => Some(self.explicit_exit),
+            mode => self.latin_exit(mode),
+        };
+        if exit.is_some_and(|exit| rest[0] == exit) {
+            match rest[1..] {
+                [] => return true,
+                [next] if next == self.foreign_flag => return true,
+                [next] if self.kana_heads.contains(&next) && !self.starts_with_kana(&[next]) => {
+                    return true;
+                }
+                _ => {}
+            }
         }
         self.jp_prefixes
             .get(rest)
@@ -950,6 +960,7 @@ impl BrailleBackTranslator {
         let cell = rest[0];
         // 括弧を開けば書き直される。空白なら [`Self::run`] が戻す
         let empty_pair = std::mem::take(&mut state.empty_pair);
+        let after_mark = std::mem::take(&mut state.after_mark);
         // 複数セルの記号（数字・外来語モードでも当て、そこでモードを終える）
         if let Some((n, rev)) = self.longest(rest, state, 2) {
             state.mode = Mode::Normal;
@@ -958,7 +969,7 @@ impl BrailleBackTranslator {
         }
         // 英語の直後の ⠤
         if self.latin_exit(state.mode) == Some(cell) {
-            return self.read_latin_exit(rest, state);
+            return self.read_latin_exit(rest, after_mark, state);
         }
         match state.mode {
             Mode::Normal => {
@@ -1002,19 +1013,34 @@ impl BrailleBackTranslator {
                     (Some(d.to_string()), 1)
                 } else if cell == DECIMAL_CELL {
                     state.skip_spaces = 2;
+                    state.after_mark = true;
                     (Some(".".to_owned()), 1)
                 } else if cell == COMMA_CELL {
                     state.skip_spaces = 1;
+                    state.after_mark = true;
                     (Some(",".to_owned()), 1)
                 } else if cell == self.explicit_exit {
-                    // 順変換がつなぎ符 ⠤ を書くのは、次のセルが数字と同じ形のときだけ
                     state.mode = Mode::Normal;
                     match rest.get(1) {
                         // 次が数字の形 → つなぎ符。次のセルはかなとして読む（1レツ）
                         Some(next) if self.digit_rev.contains_key(next) => (None, 1),
-                        // 次が数符 → 数字と数字をつなぐハイフン（03-1234）
-                        Some(&next) if next == self.digit_flag && self.digit_hyphen.is_some() => {
+                        // 次が数符か外字符 → ハイフン（03-1234、3-A）
+                        Some(_)
+                            if !after_mark
+                                && self.starts_with_digit_or_latin(&rest[1..])
+                                && self.digit_hyphen.is_some() =>
+                        {
                             (self.digit_hyphen.clone(), 1)
+                        }
+                        // ほかのかな → 閉じ括弧。開きの前は普通あけるので、開いていなければ
+                        // 前の行・段落で開いた括弧が閉じている
+                        Some(_) if !after_mark && self.starts_with_kana(&rest[1..]) => {
+                            match self.jp.get(&rest[..1]).map(|e| &e.rev) {
+                                Some(rev @ Rev::Toggle { .. }) => {
+                                    (Some(rev.emit_side(Side::Close, state)), 1)
+                                }
+                                _ => (None, 0),
+                            }
                         }
                         // それ以外（行末を含む）→ つなぎ符ではない。
                         // 通常モードで ⠤ を読み直す（「100」の 」、1～3 の ～ など）
@@ -1050,6 +1076,7 @@ impl BrailleBackTranslator {
                     (Some(ch.to_string()), 1)
                 } else if let Some(rev) = self.punct_latin.get(&cell).filter(|r| r.is_active(state))
                 {
+                    state.after_mark = true;
                     (Some(rev.emit(state)), 1)
                 } else {
                     // 英字でないセル → 外来語モード終了、通常モードで読み直す
@@ -1081,31 +1108,49 @@ impl BrailleBackTranslator {
         }
     }
 
+    /// `cell` が開き・閉じの同じ括弧（「」＝⠤）で、その括弧が開いたままか。
+    fn in_toggle_pair(&self, cell: char, state: &BackTransState) -> bool {
+        matches!(
+            self.jp.get(&[cell][..]),
+            Some(JpEntry { rev: Rev::Toggle { bit, .. }, .. }) if state.open_pairs & bit != 0
+        )
+    }
+
+    /// `cells` がかなで始まるか。
+    fn starts_with_kana(&self, cells: &[char]) -> bool {
+        (1..=cells.len().min(MAX_SEQ)).any(|n| self.jp.get(&cells[..n]).is_some_and(|e| !e.symbol))
+    }
+
+    /// `cells` が数字（数符）か、外字符の英字で始まるか。⠰ だけなら 、 かもしれない。
+    fn starts_with_digit_or_latin(&self, cells: &[char]) -> bool {
+        match cells {
+            [first, next, ..] if *first == self.foreign_flag => {
+                *next == self.capital_flag || self.latin_rev.contains_key(next)
+            }
+            [first, ..] => *first == self.digit_flag,
+            [] => false,
+        }
+    }
+
     /// 英語の直後の ⠤（`rest[0]`）を、ハイフン・つなぎ符・閉じかぎなどに読み分ける。
     fn read_latin_exit(
         &self,
         rest: &[char],
+        after_mark: bool,
         state: &mut BackTransState,
     ) -> (Option<String>, usize) {
         state.mode = Mode::Normal;
         state.capital = Capital::None;
         // 英字・数字が続くならハイフン（MS-DOS）。順変換は後ろにも外字符・数符を付ける
-        let latin_next = match rest.get(1) {
-            Some(&c) if c == self.foreign_flag => rest
-                .get(2)
-                .is_some_and(|c| *c == self.capital_flag || self.latin_rev.contains_key(c)),
-            Some(&c) => c == self.digit_flag,
-            None => false,
-        };
-        if latin_next && let Some(rev) = self.punct_latin.get(&rest[0]) {
+        if !after_mark
+            && self.starts_with_digit_or_latin(&rest[1..])
+            && let Some(rev) = self.punct_latin.get(&rest[0])
+        {
             return (Some(rev.emit(state)), 1);
         }
         // あけずにかなが続くならつなぎ符。同じ点字の括弧が開いていれば、その閉じとみなす
-        let closes = matches!(
-            self.jp.get(&rest[..1]),
-            Some(JpEntry { rev: Rev::Toggle { bit, .. }, .. }) if state.open_pairs & bit != 0
-        );
-        if !closes && rest.get(1).is_some_and(|c| self.kana_heads.contains(c)) {
+        if !after_mark && !self.in_toggle_pair(rest[0], state) && self.starts_with_kana(&rest[1..])
+        {
             return (None, 1);
         }
         // それ以外は通常モードで読み直す
@@ -1698,6 +1743,36 @@ mod tests {
     }
 
     #[test]
+    fn hyphen_between_digits_and_latin() {
+        let t = bt();
+        assert_eq!(t.back_translate("⠼⠉⠤⠰⠠⠁"), "3-A");
+        assert_eq!(t.back_translate("⠼⠉⠤⠰⠭⠤⠼⠑"), "3-x-5");
+        assert_eq!(t.back_translate("⠤⠼⠉⠤⠰⠠⠁⠤⠞"), "「3-A」ト");
+        // 番号のピリオドの後は開き
+        assert_eq!(t.back_translate("⠼⠋⠲⠤⠰⠠⠠⠥⠑⠃⠤⠎"), "6.「UEB」ノ");
+        assert_eq!(t.back_translate("⠼⠃⠲⠤⠼⠉⠐⠡⠝⠤⠎"), "2.「3ガツ」ノ");
+        // ⠰ が 、 なら閉じ
+        assert_eq!(t.back_translate("⠤⠼⠉⠤⠰⠀⠁"), "「3」、ア");
+    }
+
+    #[test]
+    fn closing_bracket_between_digits_and_kana() {
+        let t = bt();
+        // 前の行で開いた括弧の閉じ
+        assert_eq!(t.back_translate("⠼⠃⠚⠃⠉⠤⠡⠑"), "2023」カラ");
+        assert_eq!(t.back_translate("⠤⠟⠴⠐⠳⠀⠼⠃⠁⠤⠞"), "「テンジ 21」ト");
+        // 後ろが空白・末尾なら、前の段落で開いた括弧の閉じ
+        assert_eq!(t.back_translate("⠼⠃⠁⠤⠀⠞"), "21」ト");
+        assert_eq!(t.back_translate("⠼⠃⠁⠤"), "21」");
+        // 長い記号が先
+        assert_eq!(t.back_translate("⠼⠁⠤⠤⠣"), "1～キ");
+        // 番号のピリオドや、後ろが記号のときは開き
+        assert_eq!(t.back_translate("⠼⠃⠲⠤⠡⠃⠤⠎"), "2.「カイ」ノ");
+        assert_eq!(t.back_translate("⠼⠉⠚⠤⠢⠤⠱⠃"), "30「？」サイ");
+        assert_eq!(t.back_translate("⠼⠉⠤⠐⠡"), "3」ガ");
+    }
+
+    #[test]
     fn latin_exit_before_kana() {
         let t = bt();
         // つなぎ符は書かない。後ろはかなとして読む（⠥ は u でなく ハ）
@@ -1705,6 +1780,8 @@ mod tests {
         assert_eq!(t.back_translate("⠰⠠⠠⠏⠙⠋⠤⠥⠴"), "PDFハン");
         assert_eq!(t.back_translate("⠰⠠⠠⠉⠞⠤⠘⠺⠒"), "CTジョー");
         assert_eq!(t.back_translate("⠦⠛⠊⠋⠞⠴⠤⠫⠴"), "giftケン");
+        // 記号の後もつなぎ符ではない（A.「… の開き）
+        assert_eq!(t.back_translate("⠰⠠⠁⠲⠤⠡⠃⠤⠎"), "A.「カイ」ノ");
         // 空白をはさめばつなぎ符ではない
         assert_eq!(t.back_translate("⠦⠠⠎⠓⠊⠋⠞⠴⠀⠣⠒"), "Shift キー");
         assert_eq!(t.back_translate("⠰⠠⠎⠓⠊⠋⠞⠀⠣⠒"), "Shift キー");

@@ -846,6 +846,7 @@ classes = ["stop", "inline"]
             "MS-DOSト A-4",
             "「DVD」ヲ 「YouTube」デ",
             "「MS-DOS」、「A」ト",
+            "3-Aト 「3-A」ト 2-1 「3」、ア",
         ] {
             let r = conv().translate(src).unwrap();
             assert_eq!(back.back_translate(r.braille_text()), src);

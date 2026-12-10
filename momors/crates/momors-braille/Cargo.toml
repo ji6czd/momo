@@ -2,7 +2,7 @@
 name = "momors-braille"
 description = "Braille translators: Japanese kana to Japanese braille and back, and English to Unified English Braille (grade 1/2)."
 # 公開するクレートは momo 本体（workspace.package）と独立に版を上げる。中身を変えたときだけ上げる。
-version = "0.14.3"
+version = "0.14.4"
 edition.workspace = true
 license.workspace = true
 authors.workspace = true

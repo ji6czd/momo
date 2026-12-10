@@ -31,6 +31,13 @@ fn main() -> momors_braille::Result<()> {
 
 - Japanese input must already be the **kana reading**. Kanji are not handled here; in MOMO they are
   read by a separate model (`momors-core`), which is not published.
+- English inside Japanese text is written in uncontracted English braille (UEB grade 1). Words and
+  phrases go in foreign-language quotation marks (⠦ … ⠴); abbreviations and units take the
+  foreign-letter sign (⠰). A run of English counts as words when it has a word of five or more
+  letters that is not all capitals (`Twitter`), or two or more words in a row (`iPad Air`). The
+  thresholds are in the table (`[flags.foreign_quote]`). Where kana follows English without a space,
+  the connecting sign ⠤ is written between them (Xセン ⠰⠠⠭⠤⠻⠴). URLs, e-mail addresses and file names are
+  not put in quotation marks; the computer-braille enclosure ⠠⠦ … ⠠⠴ is not written yet.
 - Back-translation recovers **kana, not kanji**: the forward direction loses that information.
   It covers kana (including voiced and contracted sounds), digits, grade 1 Latin letters, basic
   punctuation and spaces. Text in foreign-language quotation marks (⠦ … ⠴) is read as
@@ -55,6 +62,11 @@ UEB（1級・2級）への変換を、文字列どうしで行います。変換
 実行時にファイルは要りません。
 
 - 日本語の入力は、読みに変換済みのかなです。漢字は扱いません（MOMO では別のモデルが読みを決めます）。
+- 日本語の中の英語は、縮約のない英語点字（UEB 1級）で書きます。語や句は外国語引用符（⠦ … ⠴）で
+  囲み、略称や単位には外字符（⠰）を付けます。囲むのは、大文字だけでない 5 文字以上の語（Twitter）が
+  あるときと、二語以上続くとき（iPad Air）です。この数は表の `[flags.foreign_quote]` で変えられます。
+  英語の後にあけずにかなが続くときは、つなぎ符 ⠤ を入れます（Xセン ⠰⠠⠭⠤⠻⠴）。
+  URL・メールアドレス・ファイル名は囲みません（情報処理用点字 ⠠⠦ … ⠠⠴ は、まだ書けません）。
 - 逆変換で戻るのはかなまでです。外国語引用符（⠦ … ⠴）の中は縮約のない英語点字（UEB 1級）として
   読み、引用符そのものは出力しません。英文全体の逆変換、縮約のある英語点字、URL・メールアドレスを
   囲む情報処理用点字（⠠⠦ … ⠠⠴）の逆変換はまだありません。

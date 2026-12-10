@@ -7,8 +7,8 @@
 //! 日本語として点訳する。** 実務でも使われる分け方で、「行」という自然な境界を使うため
 //! 島の検出が要らない。英語の縮約有無は英語テーブル（grade1/grade2）で決まる。
 //!
-//! 日本語行の中に埋め込まれた英語は従来どおり外字符 `⠰` ＋無縮約で書かれる——これは
-//! 日本語点字の慣行に合致する。上位は [`detect_language`] を先に呼べば、英語行に対して
+//! 日本語行の中に埋め込まれた英語は、語・句なら外国語引用符 `⠦ … ⠴`、略称・単位なら外字符 `⠰`
+//! で、どちらも無縮約で書かれる（日本語点字の慣行。見分け方は `foreign_quote` モジュール）。上位は [`detect_language`] を先に呼べば、英語行に対して
 //! 予測を走らせずに [`BrailleTranslator::translate_english`] へ直接渡せる。
 //!
 //! **英語エンジンは省略可能**（[`BrailleTranslator::japanese_only`]）。無ければ英語行も
@@ -212,7 +212,7 @@ impl BrailleTranslator {
         }
     }
 
-    /// 言語判定せず、**必ず日本語として**点訳する（英字は外字符 `⠰` ＋無縮約）。
+    /// 言語判定せず、**必ず日本語として**点訳する（英字は外国語引用符か外字符で、無縮約）。
     /// ルーティングを使わない従来どおりの経路。
     pub fn translate_japanese(&self, kana: &str) -> Result<BrailleResult> {
         let jp = self.japanese.translate(kana)?;
@@ -295,10 +295,10 @@ mod tests {
 
     #[test]
     fn japanese_line_keeps_foreign_indicator() {
-        // かな混じりの行は日本語経路。埋め込み英語は外字符 ⠰ ＋無縮約。
+        // かな混じりの行は日本語経路。埋め込み英語の略称は外字符 ⠰ ＋無縮約。
         // 英字⇄かなのスペースは仮名の段階で入れるので、ここでは挿入されない。
         let r = lt().translate("NHKラジオ").expect("点訳できること");
-        assert_eq!(r.braille_text(), "⠰⠠⠠⠝⠓⠅⠑⠐⠳⠊");
+        assert_eq!(r.braille_text(), "⠰⠠⠠⠝⠓⠅⠤⠑⠐⠳⠊");
         assert_eq!(r.language(), Language::Japanese);
     }
 

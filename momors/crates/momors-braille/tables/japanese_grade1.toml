@@ -18,20 +18,28 @@ explicit_exit = "⠤"       # 点字が数字セルと衝突するとき強制�
 exempt_chars = [".", ","] # 小数点・桁区切りは数字モードを終了させない
 
 [flags.foreign_word]
-entry_prefix = "⠰" # 英字列が始まるときに挿入
-exit_suffix = ""   # 終了マーカー記号（未使用）。境界スペースは [transitions] で宣言する
+entry_prefix = "⠰"  # 英字列が始まるときに挿入
+explicit_exit = "⠤" # 英字にあけずにかなが続くときのつなぎ符（X線 ⠰⠠⠭⠤⠻⠴）
+exit_suffix = ""    # 終了マーカー記号（未使用）。境界スペースは [transitions] で宣言する
 
 [flags.capital]
 entry_prefix = "⠠"         # 大文字1文字のとき
 double_entry_prefix = "⠠⠠" # 次の文字も大文字のとき（全大文字語）
 
-# 外国語引用符。逆変換だけが使う（順変換は英字を外字符 ⠰ で書く）。
-# 日本語の文中で、空白・行頭・開き括弧の直後に entry_prefix が来たら、exit_suffix までを
-# 英語点字（組み込みの UEB grade 1。縮約なし）で読む。⠦ ⠴ 自体は出力しない。
-# 開きはかな・記号の点字と重ならないこと（ロード時に確かめる）。
+# 外国語引用符。entry_prefix から exit_suffix までは英語点字（組み込みの UEB grade 1。縮約なし）。
+# 逆変換: 空白・行頭・開き括弧の直後に entry_prefix が来たら、exit_suffix までを英語点字で
+# 読む。⠦ ⠴ 自体は出力しない。開きはかな・記号の点字と重ならないこと（ロード時に確かめる）。
+# 順変換: 次のどちらかに当てはまる英語を囲む。それ以外の英字は外字符 ⠰ で書く。
+# min_* を省略するとその条件を使わず、両方省略すると順変換は引用符を書かない。
+# 細かい決まり（端の数字・記号、URL の除外など）は src/foreign_quote.rs。
+# 前後のマスあけは入れない（読みのモデルが入れる語の切れ目に任せる）。
+# 閉じの後にあけずにかなが続くときは、explicit_exit でつなぐ（gift券 ⠦⠛⠊⠋⠞⠴⠤⠫⠴）。
 [flags.foreign_quote]
 entry_prefix = "⠦"
 exit_suffix = "⠴"
+explicit_exit = "⠤"
+min_letters = 5 # 小文字を含み、英字が 5 文字以上の語（Twitter）。大文字だけの語は略称とみなす
+min_blocks = 2  # 2 文字以上の語が、空白で区切られて二つ以上続く（iPad Air）
 
 # ==============================================================
 # クラス遷移
@@ -43,6 +51,7 @@ exit_suffix = "⠴"
 # クラス名はドット区切りの「クラスパス」。各文字のフルパスは
 # テーブル所属（構造）＋句読点の意味クラス（あれば末尾）を連結したもの：
 #   ア→"kana"  1→"digit"  a→"latin"  .（ASCII）→"punct.latin"  。→"punct.jp.stop"
+#   外国語引用符で囲んだ英語（⠦ … ⠴ の全体）→"latin.quote"
 # 遷移キーはこのパスを**セグメント単位のプレフィックス**で参照する：
 #   "punct"        → punct.jp / punct.jp.stop / punct.latin すべてに一致
 #   "punct.jp"     → punct.jp と punct.jp.stop / punct.jp.pause …
@@ -62,6 +71,8 @@ exit_suffix = "⠴"
 # 文字種境界
 # "kana -> latin" = 1 # かな→英字: 外字符（⠰）の前を一マスあける
 # "latin -> kana" = 1 # 英字→かな: 語の切れ目を一マスあける
+# 英語の後は、語による（Web サイト はあけ、X線・Windows版 は続ける）のでモデルに任せ、
+# ここでは宣言しない。あけずに続くところは、つなぎ符 ⠤（[flags] の explicit_exit）が入る
 # 半角記号と全角の繊維
 "punct.latin.stop -> kana" = 1
 "punct.latin.pause -> kana" = 1

@@ -1,4 +1,7 @@
-use crate::table::{CLASS_DIGIT, CLASS_KANA, CLASS_LATIN, CLASS_NONE, PunctCell};
+use crate::foreign_quote::{find_spans, translate_span};
+use crate::table::{
+    CLASS_DIGIT, CLASS_KANA, CLASS_LATIN, CLASS_LATIN_QUOTE, CLASS_NONE, PunctCell,
+};
 use crate::{Result, Table};
 use std::collections::HashSet;
 
@@ -35,8 +38,8 @@ impl JapaneseResult {
     /// かな文字インデックス → 点字先頭セルのインデックス。
     ///
     /// - 複合音（キャ など）の 2 文字はどちらも同じ点字位置を指す。
-    /// - 開始フラグ（⠼ ⠰ ⠠）はそのフラグを発動させた文字の点字位置に含まれる。
-    /// - 終了フラグ（⠤ など）とクラス遷移スペースは直前の文字の範囲に含まれる。
+    /// - 開始フラグ（⠼ ⠰ ⠠ ⠦）はそのフラグを発動させた文字の点字位置に含まれる。
+    /// - 終了フラグ（⠤ ⠴ など）とクラス遷移スペースは直前の文字の範囲に含まれる。
     pub fn kana_to_braille(&self) -> &[usize] {
         &self.kana_to_braille
     }
@@ -122,6 +125,9 @@ impl JapaneseTranslator {
     ///
     /// `kana_text` は読みに変換済みのテキスト（上位の予測器の出力）。漢字は扱わない。
     /// ASCII 文字・数字・句読点が混在していても処理できる。
+    ///
+    /// 英字は外字符 ⠰ で書くが、語・句にあたる英語は外国語引用符 ⠦ … ⠴ で囲み、中を
+    /// 英語点字（UEB grade 1。縮約なし）で書く（テーブルの `[flags.foreign_quote]` の条件による）。
     pub fn translate(&self, kana_text: &str) -> Result<JapaneseResult> {
         // 幅正規化: 半角カナ → 全角カタカナ（`ｶﾞ→ガ` の合成含む）、全角英数字 → ASCII。
         // src_len[k] は正規化後の k 文字目が消費した原文文字数（`ｶﾞ→ガ` なら 2）。
@@ -140,8 +146,26 @@ impl JapaneseTranslator {
         // 直前に出力した文字のクラス（[transitions] の判定に使う）。テキスト先頭は None。
         let mut prev_class: Option<String> = None;
 
+        // 外国語引用符で囲む英語の範囲。後ろの語まで見ないと決まらないので、先に求めておく。
+        let mut quoted_spans = find_spans(&chars, &self.table).into_iter().peekable();
+
         let mut i = 0;
         while i < n {
+            if let Some(span) = quoted_spans.next_if(|span| span.start == i) {
+                self.push_transition_spaces(&mut braille, prev_class.as_deref(), CLASS_LATIN_QUOTE);
+                let base = braille.chars().count();
+                let quoted = translate_span(&chars[span.clone()], &self.table);
+                braille.push_str(&quoted.braille);
+                kana_to_braille.extend(quoted.positions.iter().map(|p| base + p));
+                // 閉じの後は日本語に戻る
+                in_digit = false;
+                in_foreign_word = false;
+                in_capital_word = false;
+                prev_class = Some(CLASS_LATIN_QUOTE.to_string());
+                i = span.end;
+                continue;
+            }
+
             let c = chars[i];
 
             // この文字の点字列が始まる位置。遷移スペースの直後・開始フラグの前で
@@ -295,6 +319,7 @@ impl JapaneseTranslator {
                             prev_class.as_deref(),
                             CLASS_KANA,
                         );
+                        self.push_latin_exit(&mut braille, prev_class.as_deref());
                         let brl_pos = braille.chars().count();
                         braille.push_str(brl);
                         kana_to_braille.push(brl_pos); // 複合音 1 文字目
@@ -309,6 +334,7 @@ impl JapaneseTranslator {
                 let key = c.to_string();
                 if let Some(brl) = self.table.kana_single.get(&key) {
                     self.push_transition_spaces(&mut braille, prev_class.as_deref(), CLASS_KANA);
+                    self.push_latin_exit(&mut braille, prev_class.as_deref());
                     brl_pos = braille.chars().count();
                     braille.push_str(brl);
                     prev_class = Some(CLASS_KANA.to_string());
@@ -376,6 +402,20 @@ impl JapaneseTranslator {
             .count();
         for _ in trailing..spaces {
             braille.push(BRAILLE_SPACE);
+        }
+    }
+
+    /// 英語の直後に、あけずにかなが続くときのつなぎ符（Xセン、giftケン の ⠤）を挿入する。
+    /// 英語の書き方（外字符・外国語引用符）ごとに、表の `explicit_exit` で宣言する。
+    /// [`Self::push_transition_spaces`] の後、かなを書く直前に呼ぶ。
+    fn push_latin_exit(&self, braille: &mut String, prev: Option<&str>) {
+        let exit = match prev {
+            Some(CLASS_LATIN) => &self.table.flag_foreign_word.explicit_exit,
+            Some(CLASS_LATIN_QUOTE) => &self.table.flag_foreign_quote.explicit_exit,
+            _ => return,
+        };
+        if !braille.ends_with(BRAILLE_SPACE) {
+            braille.push_str(exit);
         }
     }
 
@@ -716,11 +756,11 @@ classes = ["stop", "inline"]
     }
 
     #[test]
-    fn latin_to_kana_no_space_adds_transition_space() {
+    fn latin_to_kana_no_space_adds_explicit_exit() {
         // NHKラジオ（スペースなし）: 英字⇄かなのスペースは仮名の段階で入れる設計なので、
-        // [transitions] は何も挿入しない（"latin -> kana" は宣言していない）
+        // あけずにつなぎ符 ⠤ を入れる（"latin -> kana" は宣言していない）
         let r = conv().translate("NHKラジオ").unwrap();
-        assert_eq!(r.braille_text(), "⠰⠠⠠⠝⠓⠅⠑⠐⠳⠊");
+        assert_eq!(r.braille_text(), "⠰⠠⠠⠝⠓⠅⠤⠑⠐⠳⠊");
     }
 
     #[test]
@@ -737,6 +777,79 @@ classes = ["stop", "inline"]
         // "punct.latin -> kana" は発火しない。3.14 は分割されないまま。
         let r = conv().translate("3.14").unwrap();
         assert_eq!(r.braille_text(), "⠼⠉⠲⠁⠙");
+    }
+
+    // --- 外国語引用符 ---
+
+    #[test]
+    fn foreign_quote_or_foreign_word() {
+        let cases = [
+            // 語（5文字以上）・句は外国語引用符、略称・単位は外字符
+            ("カレノ ナマエワ Williamデス。", "⠡⠛⠎⠀⠅⠵⠋⠄⠀⠦⠠⠺⠊⠇⠇⠊⠁⠍⠴⠤⠐⠟⠹⠲"),
+            ("ニホンノ GDP", "⠇⠮⠴⠎⠀⠰⠠⠠⠛⠙⠏"),
+            ("スーkm", "⠹⠒⠰⠅⠍"),
+            ("DAISY", "⠰⠠⠠⠙⠁⠊⠎⠽"),
+            ("（Web OPAC）", "⠶⠦⠠⠺⠑⠃⠀⠠⠠⠕⠏⠁⠉⠴⠶"),
+            ("ア knit & sewing ア", "⠁⠀⠦⠅⠝⠊⠞⠀⠈⠯⠀⠎⠑⠺⠊⠝⠛⠴⠀⠁"),
+            ("Windows 95 ガ", "⠦⠠⠺⠊⠝⠙⠕⠺⠎⠀⠼⠊⠑⠴⠀⠐⠡"),
+            // 全角の英数字も同じ
+            ("Ｗｅｂ　", "⠰⠠⠺⠑⠃⠀⠀"),
+            ("Ｙａｈｏｏ!", "⠦⠠⠽⠁⠓⠕⠕⠖⠴"),
+            // 英語の後は、空白があれば一マスあけ、あけずにかなが続けばつなぎ符 ⠤。
+            // どちらになるかは、読みのモデルが入れる切れ目に任せる
+            ("Windowsハン", "⠦⠠⠺⠊⠝⠙⠕⠺⠎⠴⠤⠥⠴"),
+            ("Shift キー", "⠦⠠⠎⠓⠊⠋⠞⠴⠀⠣⠒"),
+            ("YouTube ヲ", "⠦⠠⠽⠕⠥⠠⠞⠥⠃⠑⠴⠀⠔"),
+            ("（YouTube）ヲ", "⠶⠦⠠⠽⠕⠥⠠⠞⠥⠃⠑⠴⠶⠔"),
+            ("Xセン", "⠰⠠⠭⠤⠻⠴"),
+            ("PDFハン", "⠰⠠⠠⠏⠙⠋⠤⠥⠴"),
+            ("CTジョー", "⠰⠠⠠⠉⠞⠤⠘⠺⠒"),
+            ("FAX　ヲ", "⠰⠠⠠⠋⠁⠭⠀⠀⠔"),
+            // 記号・数字の前には入れない
+            ("「DVD」ヲ", "⠤⠰⠠⠠⠙⠧⠙⠤⠔"),
+            ("A4バン", "⠰⠠⠁⠼⠙⠐⠥⠴"),
+            // 記号のあきは外字符のときと同じ
+            ("ア、Yahoo!。イ", "⠁⠰⠀⠦⠠⠽⠁⠓⠕⠕⠖⠴⠲⠀⠀⠃"),
+            ("キューTwitterノ", "⠈⠩⠒⠦⠠⠞⠺⠊⠞⠞⠑⠗⠴⠤⠎"),
+            // 閉じの後に続く英数字は、それぞれの符号から始まる
+            ("Android 5ダイ", "⠦⠠⠁⠝⠙⠗⠕⠊⠙⠴⠀⠼⠑⠐⠕⠃"),
+        ];
+        for (src, want) in cases {
+            let r = conv().translate(src).unwrap();
+            assert_eq!(r.braille_text(), want, "{src}");
+            assert_eq!(r.kana_to_braille().len(), src.chars().count(), "{src}");
+        }
+    }
+
+    #[test]
+    fn index_foreign_quote() {
+        // ⠦ は先頭の文字、⠴ は最後の文字の範囲に入る
+        let r = conv().translate("ア World 1 ア").unwrap();
+        assert_eq!(r.braille_text(), "⠁⠀⠦⠠⠺⠕⠗⠇⠙⠀⠼⠁⠴⠀⠁");
+        assert_eq!(r.kana_to_braille(), &[0, 1, 2, 5, 6, 7, 8, 9, 10, 13, 14]);
+    }
+
+    #[test]
+    fn foreign_quote_round_trip() {
+        let back = crate::BrailleBackTranslator::from_embedded().unwrap();
+        for src in [
+            "カレノ ナマエワ William デス。",
+            "キノー Windows 11 Pro ヲ カイマシタ。",
+            "iPhone 15ト iPad Air ヲ クラベル。",
+            "エイガ 「Singin' in the Rain」ヲ ミタ。",
+            "（Durkheim 1960: 119）",
+            "AT&T Park (ABC) 100% C# ト イウ",
+            "THE BIG RED Apple a1 1a ト",
+            // つなぎ符 ⠤（閉じかぎ、英語のハイフンと同じ点字）
+            "PDFハント Windowsハンヲ ヨム。",
+            "CTジョート FMエヒメ",
+            "MS-DOSト A-4",
+            "「DVD」ヲ 「YouTube」デ",
+            "「MS-DOS」、「A」ト",
+        ] {
+            let r = conv().translate(src).unwrap();
+            assert_eq!(back.back_translate(r.braille_text()), src);
+        }
     }
 
     // --- クラス遷移スペース（[transitions]） ---

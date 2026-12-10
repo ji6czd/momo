@@ -52,6 +52,8 @@ enum Mode {
     Quote,
     /// 外国語引用符の中の数字（数符 ⠼ で開始）。
     QuoteDigit,
+    /// 外国語引用符の閉じの直後。次がつなぎ符 ⠤ かどうかだけを見て、通常に戻る。
+    QuoteEnd,
 }
 
 impl Mode {
@@ -536,6 +538,10 @@ enum Event {
 ///   それ以外はつなぎ符でなく、ふつうのセルとして読む（「100」の 」）。
 ///   閉じ括弧の直後にア行・ラ行のかなが続くと、つなぎ符と同じ並びになるので見分けられない
 ///   （「100」へ＝⠤⠼⠁⠚⠚⠤⠋ は「100エ と読む）。
+/// - **英語の後の ⠤**: 外字符の英字・外国語引用符の直後の ⠤ は、次が ⠰＋英字か数符なら
+///   ハイフン（MS-DOS）、かなで「 が開いていなければつなぎ符（⠰⠠⠭⠤⠻⠴ は Xセン。出力しない）、
+///   それ以外はふつうのセルとして読む（「DVD」の 」）。「 が開いているときの ⠤＋かなは、
+///   閉じとつなぎ符を見分けられないので閉じと読む（「X線」は「X」セン… になる）。
 /// - **外国語引用符**（テーブルの `[flags.foreign_quote]`、日本語１級では ⠦ … ⠴）:
 ///   空白・行頭・開き括弧の直後の ⠦ から ⠴ までを、英語点字（UEB grade 1。英字・
 ///   大文字符・数符・記号）で読む。⠦ ⠴ 自体は出力しない（`⠦⠠⠽⠁⠓⠕⠕⠖⠴` は Yahoo!）。
@@ -556,6 +562,8 @@ pub struct BrailleBackTranslator {
     jp_prefixes: HashMap<Vec<char>, Vec<Vec<char>>>,
     /// 1 セル ASCII 記号。外来語モードで参照。
     punct_latin: HashMap<char, Rev>,
+    /// かなの点字の先頭になるセル。
+    kana_heads: HashSet<char>,
     /// 数字セル → ASCII 数字。
     digit_rev: HashMap<char, char>,
     /// ラテン文字セル → 小文字。
@@ -570,6 +578,10 @@ pub struct BrailleBackTranslator {
     foreign_flag: char,
     capital_flag: char,
     explicit_exit: char,
+    /// 英語にあけずに続くかなの前のつなぎ符（外字符の後、外国語引用符の後）。
+    /// テーブルに宣言がなければ None。
+    foreign_exit: Option<char>,
+    quote_exit: Option<char>,
     unknown_char: BackTransUnknownCharPolicy,
 }
 
@@ -587,6 +599,9 @@ impl BrailleBackTranslator {
                 }
             }
         }
+
+        // この時点の jp はかなだけ
+        let kana_heads: HashSet<char> = jp.keys().map(|key| key[0]).collect();
 
         let mut bits: HashMap<Vec<char>, u32> = HashMap::new();
         for (key, rev) in build_punct_rev(&table, &table.punct_jp, &mut bits) {
@@ -650,6 +665,7 @@ impl BrailleBackTranslator {
             jp,
             jp_prefixes,
             punct_latin,
+            kana_heads,
             digit_rev,
             latin_rev,
             digit_hyphen,
@@ -658,6 +674,8 @@ impl BrailleBackTranslator {
             foreign_flag: first(&table.flag_foreign_word.entry_prefix),
             capital_flag: first(&table.flag_capital.entry_prefix),
             explicit_exit,
+            foreign_exit: first_cell(&table.flag_foreign_word.explicit_exit),
+            quote_exit: first_cell(&table.flag_foreign_quote.explicit_exit),
             unknown_char: BackTransUnknownCharPolicy::default(),
         }
     }
@@ -854,7 +872,7 @@ impl BrailleBackTranslator {
             }
             if let Some(text) = text.filter(|t| !t.is_empty()) {
                 events.push(Event::Text(text, pos));
-            } else if used > 0 && in_quote && state.mode == Mode::Normal {
+            } else if used > 0 && in_quote && state.mode == Mode::QuoteEnd {
                 // 外国語引用符の閉じ（⠴）は直前の語に含める
                 events.push(Event::Absorb(pos));
             }
@@ -886,6 +904,12 @@ impl BrailleBackTranslator {
         if state.mode == Mode::Normal && rest == [self.foreign_flag] {
             return true;
         }
+        // 英語の後の ⠤ は、次のセル（⠰ ならその次）でつなぎ符かどうかが決まる
+        if let Some(exit) = self.latin_exit(state.mode)
+            && (rest == [exit] || rest == [exit, self.foreign_flag])
+        {
+            return true;
+        }
         // 数字の後の ⠤ は、次のセルでつなぎ符かどうかが決まる
         if state.mode == Mode::Digit && rest == [self.explicit_exit] {
             return true;
@@ -902,7 +926,7 @@ impl BrailleBackTranslator {
         let entry = self.jp.get(key)?;
         let visible = match state.mode {
             Mode::Normal => true,
-            Mode::Digit | Mode::Foreign => entry.symbol && key.len() >= 2,
+            Mode::Digit | Mode::Foreign | Mode::QuoteEnd => entry.symbol && key.len() >= 2,
             Mode::Quote | Mode::QuoteDigit => false,
         };
         (visible && entry.rev.is_active(state)).then_some(&entry.rev)
@@ -931,6 +955,10 @@ impl BrailleBackTranslator {
             state.mode = Mode::Normal;
             state.capital = Capital::None;
             return (Some(rev.emit(state)), n);
+        }
+        // 英語の直後の ⠤
+        if self.latin_exit(state.mode) == Some(cell) {
+            return self.read_latin_exit(rest, state);
         }
         match state.mode {
             Mode::Normal => {
@@ -1037,7 +1065,51 @@ impl BrailleBackTranslator {
                     (None, 0)
                 }
             },
+            Mode::QuoteEnd => {
+                state.mode = Mode::Normal;
+                (None, 0)
+            }
         }
+    }
+
+    /// 今のモードで、英語の直後のつなぎ符になりうるセル。
+    fn latin_exit(&self, mode: Mode) -> Option<char> {
+        match mode {
+            Mode::Foreign => self.foreign_exit,
+            Mode::QuoteEnd => self.quote_exit,
+            _ => None,
+        }
+    }
+
+    /// 英語の直後の ⠤（`rest[0]`）を、ハイフン・つなぎ符・閉じかぎなどに読み分ける。
+    fn read_latin_exit(
+        &self,
+        rest: &[char],
+        state: &mut BackTransState,
+    ) -> (Option<String>, usize) {
+        state.mode = Mode::Normal;
+        state.capital = Capital::None;
+        // 英字・数字が続くならハイフン（MS-DOS）。順変換は後ろにも外字符・数符を付ける
+        let latin_next = match rest.get(1) {
+            Some(&c) if c == self.foreign_flag => rest
+                .get(2)
+                .is_some_and(|c| *c == self.capital_flag || self.latin_rev.contains_key(c)),
+            Some(&c) => c == self.digit_flag,
+            None => false,
+        };
+        if latin_next && let Some(rev) = self.punct_latin.get(&rest[0]) {
+            return (Some(rev.emit(state)), 1);
+        }
+        // あけずにかなが続くならつなぎ符。同じ点字の括弧が開いていれば、その閉じとみなす
+        let closes = matches!(
+            self.jp.get(&rest[..1]),
+            Some(JpEntry { rev: Rev::Toggle { bit, .. }, .. }) if state.open_pairs & bit != 0
+        );
+        if !closes && rest.get(1).is_some_and(|c| self.kana_heads.contains(c)) {
+            return (None, 1);
+        }
+        // それ以外は通常モードで読み直す
+        (None, 0)
     }
 
     /// 外国語引用符の中を英語点字（UEB grade 1）で読む。閉じ（⠴）で日本語に戻る。
@@ -1055,7 +1127,7 @@ impl BrailleBackTranslator {
             }
         };
         if cell == q.close {
-            state.mode = Mode::Normal;
+            state.mode = Mode::QuoteEnd;
             state.capital = Capital::None;
             return (None, 1);
         }
@@ -1623,6 +1695,35 @@ mod tests {
         assert_eq!(bt_pass().back_translate("⠁⠦⠃"), "ア⠦イ");
         // 外字符の英字の直後も始まりではない
         assert_eq!(bt_pass().back_translate("⠰⠁⠦⠃"), "a⠦イ");
+    }
+
+    #[test]
+    fn latin_exit_before_kana() {
+        let t = bt();
+        // つなぎ符は書かない。後ろはかなとして読む（⠥ は u でなく ハ）
+        assert_eq!(t.back_translate("⠰⠠⠭⠤⠻⠴⠔"), "Xセンヲ");
+        assert_eq!(t.back_translate("⠰⠠⠠⠏⠙⠋⠤⠥⠴"), "PDFハン");
+        assert_eq!(t.back_translate("⠰⠠⠠⠉⠞⠤⠘⠺⠒"), "CTジョー");
+        assert_eq!(t.back_translate("⠦⠛⠊⠋⠞⠴⠤⠫⠴"), "giftケン");
+        // 空白をはさめばつなぎ符ではない
+        assert_eq!(t.back_translate("⠦⠠⠎⠓⠊⠋⠞⠴⠀⠣⠒"), "Shift キー");
+        assert_eq!(t.back_translate("⠰⠠⠎⠓⠊⠋⠞⠀⠣⠒"), "Shift キー");
+    }
+
+    #[test]
+    fn latin_exit_or_hyphen_or_bracket() {
+        let t = bt();
+        // 後ろに外字符・数符が続けばハイフン
+        assert_eq!(t.back_translate("⠰⠠⠠⠍⠎⠤⠰⠠⠠⠙⠕⠎"), "MS-DOS");
+        assert_eq!(t.back_translate("⠰⠠⠁⠤⠼⠙"), "A-4");
+        // 「 が開いていれば閉じ（⠰ が 、 のときも）
+        assert_eq!(t.back_translate("⠤⠰⠠⠠⠙⠧⠙⠤⠔"), "「DVD」ヲ");
+        assert_eq!(t.back_translate("⠤⠰⠠⠠⠙⠧⠙⠤"), "「DVD」");
+        assert_eq!(t.back_translate("⠤⠰⠠⠁⠤⠰⠀⠃"), "「A」、イ");
+        assert_eq!(t.back_translate("⠤⠦⠛⠊⠋⠞⠴⠤⠞"), "「gift」ト");
+        // 長い記号が先
+        assert_eq!(t.back_translate("⠰⠠⠁⠤⠤⠰⠠⠉"), "A～C");
+        assert_eq!(t.back_translate("⠰⠤⠦⠛⠊⠋⠞⠴⠤⠆⠞"), "『gift』ト");
     }
 
     #[test]

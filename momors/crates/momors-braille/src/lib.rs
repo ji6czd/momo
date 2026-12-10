@@ -45,6 +45,7 @@
 pub mod backtranslator;
 pub mod english_translator;
 pub mod error;
+mod foreign_quote;
 pub mod japanese_translator;
 pub mod table;
 pub mod translator;

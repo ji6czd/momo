@@ -15,7 +15,8 @@ const BRAILLE_SPACE: char = '⠀';
 //
 //   ア           → "kana"
 //   1            → "digit"
-//   a            → "latin"
+//   a            → "latin"                （外字符で書く英字）
+//   ⠦ … ⠴      → "latin.quote"          （外国語引用符で囲んだ英語の全体）
 //   .（ASCII）   → "punct.latin"          （class なし）
 //   。           → "punct.jp.stop"        （[table.punct.jp] + class=stop）
 //   未定義文字   → "none"
@@ -38,6 +39,8 @@ pub(crate) const CLASS_KANA: &str = "kana";
 pub(crate) const CLASS_DIGIT: &str = "digit";
 /// `[table.latin]` の文字の構造クラスパス。
 pub(crate) const CLASS_LATIN: &str = "latin";
+/// 外国語引用符で囲んだ英語（⠦ … ⠴ の全体）のクラスパス。`latin` の規則も当たる。
+pub(crate) const CLASS_LATIN_QUOTE: &str = "latin.quote";
 /// `[table.punct.jp]` の構造クラスパス接頭辞。
 pub(crate) const CLASS_PUNCT_JP: &str = "punct.jp";
 /// `[table.punct.latin]` の構造クラスパス接頭辞。
@@ -144,9 +147,9 @@ struct RawFlags {
     digit: FlagDef,
     foreign_word: FlagDef,
     capital: CapitalFlagDef,
-    /// 外国語引用符（開き＝entry_prefix、閉じ＝exit_suffix）。逆変換だけが使う。省略可。
+    /// 外国語引用符。省略可。
     #[serde(default)]
-    foreign_quote: FlagDef,
+    foreign_quote: ForeignQuoteDef,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -155,11 +158,35 @@ pub(crate) struct FlagDef {
     pub entry_prefix: String,
     #[serde(default)]
     pub exit_suffix: String,
+    /// 終わりを示さないとかなと読み違える所に書くつなぎ符。`digit` では次のかなが数字と
+    /// 同じ形のとき、`foreign_word` では英字にあけずにかなが続くときに書く。
     #[serde(default)]
     pub explicit_exit: String,
     /// このモード中に現れても数字モードを終了させない文字（例: 小数点・桁区切り）。
     #[serde(default)]
     pub exempt_chars: Vec<String>,
+}
+
+/// 外国語引用符（`[flags.foreign_quote]`）。
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct ForeignQuoteDef {
+    /// 開き。
+    #[serde(default)]
+    pub entry_prefix: String,
+    /// 閉じ。
+    #[serde(default)]
+    pub exit_suffix: String,
+    /// 閉じにあけずにかなが続くときのつなぎ符。
+    #[serde(default)]
+    pub explicit_exit: String,
+    /// 順変換: 小文字を含み、英字がこの数以上の語を囲む。0（省略時）ならこの条件を使わない。
+    #[serde(default)]
+    pub min_letters: usize,
+    /// 順変換: 空白で区切られた英語の語がこの数以上続けば囲む。0（省略時）ならこの条件を
+    /// 使わない。二つの条件がどちらも 0 なら、順変換は外国語引用符を書かない。
+    #[serde(default)]
+    pub min_blocks: usize,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -358,9 +385,9 @@ pub struct Table {
     pub(crate) flag_digit: FlagDef,
     pub(crate) flag_foreign_word: FlagDef,
     pub(crate) flag_capital: CapitalFlagDef,
-    /// 外国語引用符（`[flags.foreign_quote]`）。逆変換が、開きから閉じまでを英語点字
-    /// （`foreign_quote_reading_table`）で読む。順変換は使わない。宣言が無ければ空。
-    pub(crate) flag_foreign_quote: FlagDef,
+    /// 外国語引用符（`[flags.foreign_quote]`）。開きから閉じまでは英語点字
+    /// （`foreign_quote_reading_table`）で、順変換が書き、逆変換が読む。宣言が無ければ空。
+    pub(crate) flag_foreign_quote: ForeignQuoteDef,
     /// クラス遷移 (from, to) → 挿入する点字スペース数。エントリ数は少ないため線形探索。
     pub(crate) transitions: Vec<(String, String, usize)>,
     /// 英語（UEB）の縮約テーブル。綴り（小文字 a–z）→ 縮約定義。
@@ -434,7 +461,7 @@ pub fn embedded_table(name: &str) -> Option<Table> {
         .cloned()
 }
 
-/// 外国語引用符の中を読む英語点字の表（組み込みの UEB grade 1）。
+/// 外国語引用符の中の英語点字の表（組み込みの UEB grade 1）。順変換と逆変換で同じものを使う。
 ///
 /// 日本語の点字文書の外国語引用符の中は、縮約のない英語点字で書かれている
 /// （issue #3 の実ファイル 4 つ・78 か所で縮約は一度も出てこない）。
@@ -498,7 +525,7 @@ impl Table {
                 ..FlagDef::default()
             },
             flag_foreign_word: FlagDef::default(),
-            flag_foreign_quote: FlagDef::default(),
+            flag_foreign_quote: ForeignQuoteDef::default(),
             flag_capital: CapitalFlagDef {
                 entry_prefix: raw.indicators.capital,
                 double_entry_prefix: raw.indicators.capital_word,
@@ -847,7 +874,7 @@ fn check_back_overlaps(
 /// かな・`[table.punct.jp]`（逆変換で戻すもの）の点字と同じであってはいけない。
 /// 宣言していなければ（開きが空なら）何もしない。
 fn check_foreign_quote(
-    quote: &FlagDef,
+    quote: &ForeignQuoteDef,
     punct_jp: &HashMap<String, PunctCell>,
     kana: &[&HashMap<String, String>],
 ) -> Result<()> {
@@ -896,6 +923,7 @@ fn parse_transitions(
         CLASS_KANA.into(),
         CLASS_DIGIT.into(),
         CLASS_LATIN.into(),
+        CLASS_LATIN_QUOTE.into(),
         "punct".into(),
         CLASS_PUNCT_JP.into(),
         CLASS_PUNCT_LATIN.into(),
@@ -923,7 +951,7 @@ fn parse_transitions(
             if !pat.is_empty() && !allowed.iter().any(|a| a == pat) {
                 return Err(Error::Validation(format!(
                     "[transitions] \"{key}\": クラス \"{pat}\" は予約構造クラス\
-                     （kana/digit/latin/none/punct/punct.jp/punct.latin）でも \
+                     （kana/digit/latin/latin.quote/none/punct/punct.jp/punct.latin）でも \
                      [table.punct] classes 由来のパス（punct.jp.<class> 等）にもありません"
                 )));
             }
@@ -1281,6 +1309,8 @@ classes = ["stop", "kana"]
             0,
             "未宣言ペアは 0"
         );
+        assert_eq!(table.transition_spaces("latin.quote", "kana"), 0);
+        assert_eq!(table.transition_spaces("kana", "latin.quote"), 0);
         // 英文句読点→かな（Hello.こんにちは の分割）
         assert_eq!(table.transition_spaces("punct.latin.stop", "kana"), 1);
         assert_eq!(

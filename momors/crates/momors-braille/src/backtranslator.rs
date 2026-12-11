@@ -310,6 +310,42 @@ fn toggle_side(rest: &[char], bit: u32, empty_pair: u32, state: &BackTransState)
     }
 }
 
+/// 開き・閉じが同じ括弧のセル（「」＝⠤、（）＝⠶）ごとに、そのセルを含む 2 セル以上の記号の
+/// 点字と、その中でのセルの位置を集める（～＝⠤⠤、：＝⠠⠤、『＝⠰⠤、』＝⠤⠆、“＝⠐⠤、
+/// ｛＝⠐⠶、【＝⠰⠶ など）。先を見て次の括弧を探すとき、これらの中のセルは括弧と数えない。
+///
+/// ただし、記号からそのセルを除いた前と後ろが、どちらも空か かな なら、括弧＋かなとも
+/// 読めるので集めない（”＝⠤⠂ は 」＋ッ＝「ア」ッテ とも読める）。
+fn build_toggle_parts(jp: &HashMap<Vec<char>, JpEntry>) -> HashMap<char, Vec<(Vec<char>, usize)>> {
+    let is_kana = |cells: &[char]| jp.get(cells).is_some_and(|e| !e.symbol);
+    let starts_with_kana = |cells: &[char]| (1..=cells.len()).any(|n| is_kana(&cells[..n]));
+    let toggles: Vec<char> = jp
+        .iter()
+        .filter_map(|(key, e)| match (&key[..], &e.rev) {
+            ([c], Rev::Toggle { .. }) => Some(*c),
+            _ => None,
+        })
+        .collect();
+    let mut parts: HashMap<char, Vec<(Vec<char>, usize)>> = HashMap::new();
+    for (key, e) in jp {
+        if !e.symbol || key.len() < 2 {
+            continue;
+        }
+        for (i, c) in key.iter().enumerate() {
+            if !toggles.contains(c) {
+                continue;
+            }
+            let (before, after) = (&key[..i], &key[i + 1..]);
+            let splits = (before.is_empty() || is_kana(before))
+                && (after.is_empty() || starts_with_kana(after));
+            if !splits {
+                parts.entry(*c).or_default().push((key.clone(), i));
+            }
+        }
+    }
+    parts
+}
+
 /// 日本語の文脈で引く点字 1 つ分。
 #[derive(Debug, Clone)]
 struct JpEntry {
@@ -545,7 +581,11 @@ enum Event {
 /// - **英語の後の ⠤**: 外字符の英字・外国語引用符の直後の ⠤ は、次が ⠰＋英字か数符なら
 ///   ハイフン（MS-DOS）、かなで「 が開いていなければつなぎ符（⠰⠠⠭⠤⠻⠴ は Xセン。出力しない）、
 ///   それ以外はふつうのセルとして読む（「DVD」の 」）。「 が開いているときの ⠤＋かなは、
-///   閉じとつなぎ符を見分けられないので閉じと読む（「X線」は「X」セン… になる）。
+///   そこだけでは閉じとつなぎ符を見分けられない。行全体を読む [`Self::back_translate`] /
+///   [`Self::back_translate_aligned`] は、次の ⠤（「」）を見て決める。閉じ括弧の前はあけない
+///   ので、次の ⠤ の前が空白でなければ（閉じ）つなぎ符、空白なら（開き）か次が無ければ閉じ
+///   （「Tシャツ キテ」・「DAISY」ト 「…）。1 セルずつの [`Self::step`] は先が見えないので
+///   閉じと読む（「X線」は「X」セン… になる）。そのため両者の結果は違うことがある。
 /// - **外国語引用符**（テーブルの `[flags.foreign_quote]`、日本語１級では ⠦ … ⠴）:
 ///   空白・行頭・開き括弧の直後の ⠦ から ⠴ までを、英語点字（UEB grade 1。英字・
 ///   大文字符・数符・記号）で読む。⠦ ⠴ 自体は出力しない（`⠦⠠⠽⠁⠓⠕⠕⠖⠴` は Yahoo!）。
@@ -568,6 +608,9 @@ pub struct BrailleBackTranslator {
     punct_latin: HashMap<char, Rev>,
     /// かなの点字の先頭になるセル。
     kana_heads: HashSet<char>,
+    /// 開き・閉じが同じ括弧のセル（「」＝⠤）→ そのセルを含む、ほかの記号の点字と、
+    /// その中でのセルの位置（～＝⠤⠤、『＝⠰⠤ など）。[`build_toggle_parts`] を参照。
+    toggle_parts: HashMap<char, Vec<(Vec<char>, usize)>>,
     /// 数字セル → ASCII 数字。
     digit_rev: HashMap<char, char>,
     /// ラテン文字セル → 小文字。
@@ -621,6 +664,8 @@ impl BrailleBackTranslator {
                 })
                 .collect();
 
+        let toggle_parts = build_toggle_parts(&jp);
+
         let mut jp_prefixes: HashMap<Vec<char>, Vec<Vec<char>>> = HashMap::new();
         for key in jp.keys() {
             for n in 1..key.len() {
@@ -670,6 +715,7 @@ impl BrailleBackTranslator {
             jp_prefixes,
             punct_latin,
             kana_heads,
+            toggle_parts,
             digit_rev,
             latin_rev,
             digit_hyphen,
@@ -727,45 +773,32 @@ impl BrailleBackTranslator {
         }
     }
 
-    /// 点字文字列全体を逆変換する便利メソッド。
+    /// 点字の 1 行（段落）全体を逆変換する。
+    ///
+    /// 入力の終わりまで見えているので、[`Self::step`] では決められないところを、
+    /// 先を見て決める（開いた「の中で、英字の後の ⠤ がつなぎ符か閉じかぎか）。
+    /// そのため、同じ入力を [`Self::step`] で 1 セルずつ読んだ結果と違うことがある。
     pub fn back_translate(&self, braille: &str) -> String {
-        let mut state = BackTransState::default();
-        let mut out = String::new();
-        for cell in braille.chars() {
-            let r = self.step(cell, state);
-            out.push_str(&r.text);
-            state = r.state;
-        }
-        out.push_str(&self.flush(state).text);
-        out
+        let cells: Vec<char> = braille.chars().collect();
+        let (events, _) = self.run(&cells, BackTransState::default(), true);
+        Self::join(events)
     }
 
-    /// 点字文字列全体を逆変換し、点字セル範囲 → 文字列の対応も返す。
+    /// 点字の 1 行（段落）全体を逆変換し、点字セル範囲 → 文字列の対応も返す。
+    /// 読み方は [`Self::back_translate`] と同じ（先を見て決める）。
     ///
     /// エディタの編集画面で、各点字セルの下（または横）に読みを並べるガイド表示に使う。
     /// セルのインデックスは `braille.chars()` に対応する。
     pub fn back_translate_aligned(&self, braille: &str) -> BackTransResult {
         let cells: Vec<char> = braille.chars().collect();
-        let mut state = BackTransState::default();
         let mut result = BackTransResult {
             text: String::new(),
             segments: Vec::new(),
         };
         // まだセグメントに割り当てていないセル run の開始位置
         let mut run_start = 0usize;
-
-        for (i, &cell) in cells.iter().enumerate() {
-            // 窓は保留中のセル＋このセル
-            let window_start = i - state.pending_cells().len();
-            let (events, next) = self.feed(cell, state);
-            Self::place(events, window_start, &mut result, &mut run_start);
-            state = next;
-        }
-        // 行末で確定を待っているセルを確定させる
-        let window_start = cells.len() - state.pending_cells().len();
-        let (events, _) = self.settle(state);
-        Self::place(events, window_start, &mut result, &mut run_start);
-
+        let (events, _) = self.run(&cells, BackTransState::default(), true);
+        Self::place(events, 0, &mut result, &mut run_start);
         result
     }
 
@@ -832,7 +865,7 @@ impl BrailleBackTranslator {
     /// 窓（保留中のセル＋新しいセル）を左から読む。
     ///
     /// 残りのセルが、続きが来れば長い点字になりうるなら、そこで止めて状態に保留する
-    /// （`last` なら入力はここで終わりなので保留しない）。
+    /// （`last` なら入力はここで終わりなので保留しない。窓の残りが入力の残りすべて）。
     fn run(
         &self,
         window: &[char],
@@ -863,7 +896,7 @@ impl BrailleBackTranslator {
             // 使ったセル数が 0 なら、モードだけ変えて同じ位置を読み直す
             let empty_pair = state.empty_pair;
             let in_quote = state.mode.in_quote();
-            let (text, used) = self.read(rest, &mut state);
+            let (text, used) = self.read(rest, last, &mut state);
             pos += used;
             // 次のセルから見て、直前が空白か開き括弧か（外国語引用符と括弧の開きを見分ける）
             let opened = state.empty_pair != 0;
@@ -956,7 +989,13 @@ impl BrailleBackTranslator {
 
     /// `rest` の先頭を読む。確定した文字列と使ったセル数を返す。
     /// 使ったセル数が 0 のときは、モードを通常に戻したので同じ位置を読み直す。
-    fn read(&self, rest: &[char], state: &mut BackTransState) -> (Option<String>, usize) {
+    /// `complete` なら `rest` は入力の終わりまで続いている（先を見て決めてよい）。
+    fn read(
+        &self,
+        rest: &[char],
+        complete: bool,
+        state: &mut BackTransState,
+    ) -> (Option<String>, usize) {
         let cell = rest[0];
         // 括弧を開けば書き直される。空白なら [`Self::run`] が戻す
         let empty_pair = std::mem::take(&mut state.empty_pair);
@@ -969,7 +1008,7 @@ impl BrailleBackTranslator {
         }
         // 英語の直後の ⠤
         if self.latin_exit(state.mode) == Some(cell) {
-            return self.read_latin_exit(rest, after_mark, state);
+            return self.read_latin_exit(rest, after_mark, complete, state);
         }
         match state.mode {
             Mode::Normal => {
@@ -1133,10 +1172,12 @@ impl BrailleBackTranslator {
     }
 
     /// 英語の直後の ⠤（`rest[0]`）を、ハイフン・つなぎ符・閉じかぎなどに読み分ける。
+    /// `complete` なら `rest` は入力の終わりまで続いている。
     fn read_latin_exit(
         &self,
         rest: &[char],
         after_mark: bool,
+        complete: bool,
         state: &mut BackTransState,
     ) -> (Option<String>, usize) {
         state.mode = Mode::Normal;
@@ -1148,13 +1189,40 @@ impl BrailleBackTranslator {
         {
             return (Some(rev.emit(state)), 1);
         }
-        // あけずにかなが続くならつなぎ符。同じ点字の括弧が開いていれば、その閉じとみなす
-        if !after_mark && !self.in_toggle_pair(rest[0], state) && self.starts_with_kana(&rest[1..])
+        // あけずにかなが続くならつなぎ符。同じ点字の括弧が開いていれば、つなぎ符か
+        // 閉じかぎかは、ここだけでは決まらない。入力の終わりまで見えていれば、次の同じ
+        // 括弧で決める。見えていなければ閉じとみなす
+        if !after_mark
+            && self.starts_with_kana(&rest[1..])
+            && (!self.in_toggle_pair(rest[0], state) || (complete && self.next_toggle_closes(rest)))
         {
             return (None, 1);
         }
         // それ以外は通常モードで読み直す
         (None, 0)
+    }
+
+    /// `rest[0]`（開き・閉じが同じ括弧の点字）の後で、次に来る同じ括弧が閉じか。
+    /// 閉じ括弧の前はあけないので、前が空白でなければ閉じ、空白なら開きとみなす。
+    /// 次がなければ false（`rest[0]` が閉じ）。
+    ///
+    /// ほかの記号の一部（[`build_toggle_parts`]。～＝⠤⠤、『＝⠰⠤ など）は数えない。
+    /// 空白の後でなく、後ろに数符・外字符の英字が続くものはハイフンとみなして数えない
+    /// （2-1、MS-DOS。空白の後なら開き＝「3」）。
+    fn next_toggle_closes(&self, rest: &[char]) -> bool {
+        let cell = rest[0];
+        let parts = self.toggle_parts.get(&cell).map_or(&[][..], Vec::as_slice);
+        // rest[j] が、rest[1..] の中に収まる、ほかの記号の点字の一部か
+        let part_of_symbol = |j: usize| {
+            parts
+                .iter()
+                .any(|(key, i)| j > *i && rest.get(j - i..j - i + key.len()) == Some(&key[..]))
+        };
+        let hyphen =
+            |j: usize| rest[j - 1] != SPACE && self.starts_with_digit_or_latin(&rest[j + 1..]);
+        (1..rest.len())
+            .find(|&j| rest[j] == cell && !part_of_symbol(j) && !hyphen(j))
+            .is_some_and(|j| rest[j - 1] != SPACE)
     }
 
     /// 外国語引用符の中を英語点字（UEB grade 1）で読む。閉じ（⠴）で日本語に戻る。
@@ -1801,6 +1869,49 @@ mod tests {
         // 長い記号が先
         assert_eq!(t.back_translate("⠰⠠⠁⠤⠤⠰⠠⠉"), "A～C");
         assert_eq!(t.back_translate("⠰⠤⠦⠛⠊⠋⠞⠴⠤⠆⠞"), "『gift』ト");
+    }
+
+    #[test]
+    fn toggle_parts_from_table() {
+        let t = bt();
+        let keys = |cell: char| -> Vec<String> {
+            let mut v: Vec<String> = t.toggle_parts[&cell]
+                .iter()
+                .map(|(key, i)| format!("{}@{i}", key.iter().collect::<String>()))
+                .collect();
+            v.sort();
+            v
+        };
+        // ”＝⠤⠂ は 」＋ッ とも読めるので入らない
+        assert_eq!(keys('⠤'), ["⠐⠤@1", "⠠⠤@1", "⠤⠆@0", "⠤⠤@0", "⠤⠤@1", "⠰⠤@1"]);
+        // ｝＝⠶⠂ も （）＋ッ とも読めるので入らない
+        assert_eq!(keys('⠶'), ["⠐⠶@1", "⠰⠶@1", "⠶⠆@0"]);
+    }
+
+    #[test]
+    fn latin_exit_in_open_bracket_looks_ahead() {
+        let t = bt();
+        // 次の ⠤ の前が空白でない（閉じ）→ この ⠤ はつなぎ符
+        assert_eq!(t.back_translate("⠤⠃⠃⠀⠰⠠⠞⠤⠈⠱⠝⠀⠣⠟⠤"), "「イイ Tシャツ キテ」");
+        assert_eq!(t.back_translate("⠤⠰⠠⠠⠞⠧⠤⠈⠪⠩⠜⠤"), "「TVキョクヨ」");
+        assert_eq!(t.back_translate("⠤⠦⠛⠊⠋⠞⠴⠤⠫⠴⠤"), "「giftケン」");
+        // 次の ⠤ が空白の後（開き）か、次が無ければ閉じ
+        assert_eq!(t.back_translate("⠤⠰⠠⠁⠤⠞⠀⠤⠁⠤"), "「A」ト 「ア」");
+        assert_eq!(t.back_translate("⠤⠰⠠⠠⠙⠧⠙⠤⠔"), "「DVD」ヲ");
+        // ほかの記号の ⠤（～・』）や、数字の間のハイフンは数えない
+        assert_eq!(t.back_translate("⠤⠰⠠⠁⠤⠞⠀⠼⠁⠤⠤⠼⠃"), "「A」ト 1～2");
+        assert_eq!(t.back_translate("⠤⠰⠠⠁⠤⠞⠀⠼⠃⠤⠼⠁"), "「A」ト 2-1");
+        assert_eq!(t.back_translate("⠤⠰⠠⠁⠤⠞⠀⠤⠼⠉⠤⠰⠀⠁"), "「A」ト 「3」、ア");
+        // 1 セルずつ読むと先が見えないので閉じ
+        let mut state = BackTransState::new();
+        let mut out = String::new();
+        for cell in "⠤⠰⠠⠠⠞⠧⠤⠈⠪⠩⠜⠤".chars() {
+            let r = t.step(cell, state);
+            out.push_str(&r.text);
+            state = r.state;
+        }
+        out.push_str(&t.flush(state).text);
+        assert_eq!(out, "「TV」キョクヨ」");
     }
 
     #[test]

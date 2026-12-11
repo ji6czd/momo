@@ -14,7 +14,8 @@
 //! - [`BrailleTranslator`]: 点訳の入口。行の言語を判定し、日本語／英語へ振り分ける。
 //! - [`JapaneseTranslator`]: かな列 → 日本語点字。
 //! - [`EnglishTranslator`]: 英文 → UEB 点字。
-//! - [`BrailleBackTranslator`]: 日本語点字 → かな列（逆点訳）。セル単位の逐次変換もできる。
+//! - [`BrailleBackTranslator`]: 日本語点字 → かな列（逆点訳）。1 行（段落）全体を先まで見て
+//!   読む。セル単位の逐次変換（`step`）もできるが、先が見えないぶん読み方が違うことがある。
 //! - [`Table`]: 変換テーブル（埋め込み: [`embedded_table`] / [`embedded_tables`]）。
 //!
 //! ## 使い方（変換）

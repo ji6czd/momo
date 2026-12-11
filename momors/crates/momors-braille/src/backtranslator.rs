@@ -101,6 +101,9 @@ pub struct BackTransState {
     /// 数字・外来語モードで、直前が数字・英字でなく記号（小数点など）か。
     /// 記号の後の ⠤ はつなぎ符でもハイフンでもない（2.「… のような番号の後の開き）。
     after_mark: bool,
+    /// 通常モードで、直前がかなか。かなの後にあけずにかなが続く ⠤ はつなぎ符
+    /// （オ⠤レツ、モモ⠤チャン）。
+    after_kana: bool,
 }
 
 impl Default for BackTransState {
@@ -115,6 +118,7 @@ impl Default for BackTransState {
             word_start: true,
             empty_pair: 0,
             after_mark: false,
+            after_kana: false,
         }
     }
 }
@@ -586,6 +590,10 @@ enum Event {
 ///   ので、次の ⠤ の前が空白でなければ（閉じ）つなぎ符、空白なら（開き）か次が無ければ閉じ
 ///   （「Tシャツ キテ」・「DAISY」ト 「…）。1 セルずつの [`Self::step`] は先が見えないので
 ///   閉じと読む（「X線」は「X」セン… になる）。そのため両者の結果は違うことがある。
+/// - **かなの後の ⠤**: 「 が開いていなければ、かなが続けばつなぎ符（オ⠤レツ は オレツ、
+///   ⠾⠾⠤⠈⠕⠴ は モモチャン。出力しない）。前の行で開いた「の閉じ（…カナ」ト）も
+///   同じ並びなので、閉じかぎを落とすことがある。「 が開いていれば閉じ（」ト が多いので、
+///   英語の後のような先読みはしない）。
 /// - **外国語引用符**（テーブルの `[flags.foreign_quote]`、日本語１級では ⠦ … ⠴）:
 ///   空白・行頭・開き括弧の直後の ⠦ から ⠴ までを、英語点字（UEB grade 1。英字・
 ///   大文字符・数符・記号）で読む。⠦ ⠴ 自体は出力しない（`⠦⠠⠽⠁⠓⠕⠕⠖⠴` は Yahoo!）。
@@ -883,6 +891,7 @@ impl BrailleBackTranslator {
                     state.skip_spaces -= 1;
                     pos += 1;
                     state.word_start = true;
+                    state.after_kana = false;
                     events.push(Event::Absorb(pos));
                     continue;
                 }
@@ -896,8 +905,13 @@ impl BrailleBackTranslator {
             // 使ったセル数が 0 なら、モードだけ変えて同じ位置を読み直す
             let empty_pair = state.empty_pair;
             let in_quote = state.mode.in_quote();
+            let was_normal = state.mode == Mode::Normal;
             let (text, used) = self.read(rest, last, &mut state);
             pos += used;
+            if used > 0 {
+                state.after_kana =
+                    was_normal && self.jp.get(&rest[..used]).is_some_and(|e| !e.symbol);
+            }
             // 次のセルから見て、直前が空白か開き括弧か（外国語引用符と括弧の開きを見分ける）
             let opened = state.empty_pair != 0;
             let blank = used > 0 && rest[used - 1] == SPACE;
@@ -945,6 +959,7 @@ impl BrailleBackTranslator {
         // 次が ⠰（外字符か 、）や、2 セルのかな（ガ＝⠐⠡）の頭なら、その次まで見る
         let exit = match state.mode {
             Mode::Digit => Some(self.explicit_exit),
+            Mode::Normal if state.after_kana => Some(self.explicit_exit),
             mode => self.latin_exit(mode),
         };
         if exit.is_some_and(|exit| rest[0] == exit) {
@@ -1033,6 +1048,16 @@ impl BrailleBackTranslator {
                 if state.word_start && self.quote.as_ref().is_some_and(|q| cell == q.open) {
                     state.mode = Mode::Quote;
                     state.capital = Capital::None;
+                    return (None, 1);
+                }
+                // かなの直後で、あけずにかなが続く ⠤ → つなぎ符（オ⠤レツ。英語の後と同じ）。
+                // ただし「 が開いていれば閉じ。かなの後は 」ト のような閉じが多いので、
+                // 英語の後のように次の ⠤ を見て決めることはしない
+                if state.after_kana
+                    && cell == self.explicit_exit
+                    && !self.in_toggle_pair(cell, state)
+                    && self.starts_with_kana(&rest[1..])
+                {
                     return (None, 1);
                 }
                 if let Some(rev) = self.jp_match(&rest[..1], state) {
@@ -1189,17 +1214,22 @@ impl BrailleBackTranslator {
         {
             return (Some(rev.emit(state)), 1);
         }
-        // あけずにかなが続くならつなぎ符。同じ点字の括弧が開いていれば、つなぎ符か
-        // 閉じかぎかは、ここだけでは決まらない。入力の終わりまで見えていれば、次の同じ
-        // 括弧で決める。見えていなければ閉じとみなす
-        if !after_mark
-            && self.starts_with_kana(&rest[1..])
-            && (!self.in_toggle_pair(rest[0], state) || (complete && self.next_toggle_closes(rest)))
-        {
+        // あけずにかなが続くならつなぎ符
+        if !after_mark && self.connects_to_kana(rest, complete, state) {
             return (None, 1);
         }
         // それ以外は通常モードで読み直す
         (None, 0)
+    }
+
+    /// `rest[0]`（つなぎ符と同じ点字の ⠤）が、後ろのかなをつなぐつなぎ符か。
+    /// 同じ点字の括弧（「」）が開いていなければ、かなが続けばつなぎ符。開いていれば、
+    /// つなぎ符か閉じかぎかはここだけでは決まらない。`complete`（入力の終わりまで
+    /// 見えている）なら次の同じ括弧で決め（[`Self::next_toggle_closes`]）、
+    /// 見えていなければ閉じとみなす。
+    fn connects_to_kana(&self, rest: &[char], complete: bool, state: &BackTransState) -> bool {
+        self.starts_with_kana(&rest[1..])
+            && (!self.in_toggle_pair(rest[0], state) || (complete && self.next_toggle_closes(rest)))
     }
 
     /// `rest[0]`（開き・閉じが同じ括弧の点字）の後で、次に来る同じ括弧が閉じか。
@@ -1497,7 +1527,8 @@ mod tests {
         let r = t.step('⠤', state);
         assert_eq!(r.text, "");
         assert_eq!(t.flush(r.state).text, "」");
-        // 状態を引き継げば ⠤ は閉じ（ア」イ）、back_translate は初期状態から（ア「イ）
+        // 状態を引き継げば ⠤ は閉じ（ア」イ）。back_translate は初期状態から読むので、
+        // 開いていない ⠤ がかなの間にあればつなぎ符（アイ）
         let mut state = BackTransState::new();
         for cell in "⠤⠁".chars() {
             state = t.step(cell, state).state;
@@ -1510,7 +1541,7 @@ mod tests {
         }
         out.push_str(&t.flush(state).text);
         assert_eq!(out, "ア」イ");
-        assert_eq!(t.back_translate("⠁⠤⠃"), "ア「イ");
+        assert_eq!(t.back_translate("⠁⠤⠃"), "アイ");
     }
 
     #[test]
@@ -1524,9 +1555,10 @@ mod tests {
         // 閉じたあとの ⠤ は開き。間が 2 マスでも同じ
         assert_eq!(t.back_translate("⠁⠤⠀⠤⠃⠤"), "ア」「イ」");
         assert_eq!(t.back_translate("⠁⠶⠀⠀⠶⠃⠶"), "ア） （イ）");
-        // 後ろが文字なら今までどおり開き（」ノ のような続け書きは、接頭語に続く開きと
-        // 見分けられないので読み分けない）
-        assert_eq!(t.back_translate("⠁⠤⠎"), "ア「ノ");
+        // かなの間の ⠤ はつなぎ符（前の行で開いた「の閉じ ア」ノ も、ここでは見分けられない）。
+        // かな以外が続けば開き。（）はつなぎ符にならないので開き
+        assert_eq!(t.back_translate("⠁⠤⠎"), "アノ");
+        assert_eq!(t.back_translate("⠁⠤⠢⠤"), "ア「？」");
         assert_eq!(t.back_translate("⠁⠶⠃"), "ア（イ");
         // 最後に開きは来ないので、空白の後でも閉じ
         assert_eq!(t.back_translate("⠤⠅⠜⠀⠤"), "「ナヨ 」");
@@ -1540,8 +1572,10 @@ mod tests {
         // 開き括弧の後ろをあけて書いた会話
         assert_eq!(t.back_translate("⠀⠀⠤⠀⠂⠂⠂⠉⠴⠤"), "  「 …ウン」");
         // 開いたままのはずでも、空白の後なら開き。つなぎ符 ⠤ を開きと読み違えても、
-        // 次の「空白＋括弧」で立ち直る（オ-レツノ 「ホ」ト）
-        assert_eq!(t.back_translate("⠊⠤⠛⠝⠎⠀⠤⠮⠤⠞"), "オ「レツノ 「ホ」ト");
+        // 次の「空白＋括弧」で立ち直る（「ア」の中で ア⠤イ を閉じと読んだとき）
+        assert_eq!(t.back_translate("⠤⠁⠤⠃⠎⠀⠤⠮⠤⠞"), "「ア」イノ 「ホ」ト");
+        // かなの間の、開いていない ⠤ はつなぎ符（オ-レツ）
+        assert_eq!(t.back_translate("⠊⠤⠛⠝⠎⠀⠤⠮⠤⠞"), "オレツノ 「ホ」ト");
         assert_eq!(t.back_translate("⠶⠁⠀⠶⠃⠶"), "（ア （イ）");
         // 開き括弧の直後も、まだ開いていない括弧なら開き、開いている括弧なら閉じ
         assert_eq!(t.back_translate("⠤⠶⠁⠶⠃⠤"), "「（ア）イ」");
@@ -1869,6 +1903,18 @@ mod tests {
         // 長い記号が先
         assert_eq!(t.back_translate("⠰⠠⠁⠤⠤⠰⠠⠉"), "A～C");
         assert_eq!(t.back_translate("⠰⠤⠦⠛⠊⠋⠞⠴⠤⠆⠞"), "『gift』ト");
+    }
+
+    #[test]
+    fn kana_connector() {
+        let t = bt();
+        // 開いていない「の点字がかなの間にあればつなぎ符（英字の後と同じ）
+        assert_eq!(t.back_translate("⠾⠾⠤⠈⠕⠴"), "モモチャン");
+        assert_eq!(t.back_translate("⠊⠤⠛⠝⠀⠣⠟⠤⠈⠕⠴"), "オレツ キテチャン");
+        // 「 が開いていれば閉じ。かなの後は 」ト のような閉じが多く、次の ⠤ を見る先読みは
+        // かえって読み違えるので使わない（英字の後とは違う）
+        assert_eq!(t.back_translate("⠤⠾⠾⠤⠈⠕⠴⠤"), "「モモ」チャン」");
+        assert_eq!(t.back_translate("⠤⠁⠃⠤⠞⠀⠤⠉⠋⠤⠞"), "「アイ」ト 「ウエ」ト");
     }
 
     #[test]

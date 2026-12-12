@@ -507,7 +507,7 @@ dependencies = [
 
 [[package]]
 name = "momors-braille"
-version = "0.14.6"
+version = "0.14.7"
 dependencies = [
  "serde",
  "thiserror",

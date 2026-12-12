@@ -38,8 +38,8 @@ double_entry_prefix = "⠠⠠" # 次の文字も大文字のとき（全大文�
 entry_prefix = "⠦"
 exit_suffix = "⠴"
 explicit_exit = "⠤"
-min_letters = 5 # 小文字を含み、英字が 5 文字以上の語（Twitter）。大文字だけの語は略称とみなす
-min_blocks = 2  # 2 文字以上の語が、空白で区切られて二つ以上続く（iPad Air）
+min_letters = 5     # 小文字を含み、英字が 5 文字以上の語（Twitter）。大文字だけの語は略称とみなす
+min_blocks = 2      # 2 文字以上の語が、空白で区切られて二つ以上続く（iPad Air）
 
 # 文字として扱う記号（class = "letter"。伏せ字の ○ ★ ◆ ▲ ▼ など）。
 # 前後のマスあけは入れない（読みのモデルが入れる語の切れ目に任せる）。
@@ -366,7 +366,7 @@ classes = ["stop", "pause", "open", "close", "inline", "letter"]
 # 文で違う（8時～17時 は続ける／あ～ そういうことか はあける）ので、読みのモデルが
 # 入れる語の切れ目に任せる。class で表からあきを入れると、データで直せなくなる
 "～" = "⠤⠤"
-"〜" = { braille = "⠤⠤", back = false } # U+301C WAVE DASH（Mac などから来る）。～ と同じく無分類
+"〜" = { braille = "⠤⠤", back = false }                   # U+301C WAVE DASH（Mac などから来る）。～ と同じく無分類
 "「" = { braille = "⠤", class = "open" }
 "」" = { braille = "⠤", class = "close" }
 "『" = { braille = "⠰⠤", class = "open" }
@@ -421,13 +421,13 @@ classes = ["stop", "pause", "open", "close", "inline", "letter"]
 "○" = { braille = "⠐⠵", class = "letter" }
 "★" = { braille = "⠐⠿", class = "letter" }
 "☆" = { braille = "⠐⠿", class = "letter", back = false }
-"□" = { braille = "⠸⠭⠇", class = "inline" }
 "◆" = { braille = "⠐⠽", class = "letter" }
 "◇" = { braille = "⠐⠽", class = "letter", back = false }
 "▲" = { braille = "⠐⠷", class = "letter" }
 "△" = { braille = "⠐⠷", class = "letter", back = false }
 "▼" = { braille = "⠐⠾", class = "letter" }
 "▽" = { braille = "⠐⠾", class = "letter", back = false }
+"□" = { braille = "⠸⠭⠇", class = "inline" }
 "※" = { braille = "⠔⠔", class = "inline" }
 "㍘" = { braille = "⠼⠚⠐⠳", back = false }
 "㍙" = { braille = "⠼⠁⠐⠳", back = false }

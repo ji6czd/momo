@@ -15,6 +15,9 @@ author = "MOMO Project"
 [flags.digit]
 [flags.foreign_word]
 [flags.capital]
+# 文字として扱う記号（class = "letter"。伏せ字の ○ ★ ◆ ▲ ▼ など）の後。
+# ほかのフラグと同じく、あけずにかなが続いてもつなぎ符は書かない（○○山 ⠐⠵⠐⠵⠌⠵）。
+[flags.letter]
 
 # ==============================================================
 # クラス遷移
@@ -42,10 +45,12 @@ author = "MOMO Project"
 "punct.jp.pause -> punct.jp.pause" = 0
 "punct.jp.pause -> punct.jp.stop" = 0
 "punct.jp.pause -> punct.jp.close" = 0
-# 前後一マスの記号（…）
+# 前後一マスの記号（… → ←）
 "* -> punct.jp.inline" = 1
 "punct.jp.inline -> *" = 1
-# 句読点の前は続ける
+# →など、句読点の前は続ける
+"punct.latin.stop -> punct.jp.inline" = 0
+"punct.latin.pause -> punct.jp.inline" = 0
 "punct.latin.inline -> punct.jp.inline" = 0
 "punct.jp.inline -> punct.jp.inline" = 0
 "punct.jp.inline -> punct.latin.stop" = 0
@@ -308,7 +313,7 @@ classes = ["stop", "pause", "open", "close", "inline", "letter"]
 # 文で違う（8時～17時 は続ける／あ～ そういうことか はあける）ので、読みのモデルが
 # 入れる語の切れ目に任せる。class で表からあきを入れると、データで直せなくなる
 "～" = "⠤⠤"
-"〜" = { braille = "⠤⠤", back = false } # U+301C WAVE DASH（Mac などから来る）。～ と同じく無分類
+"〜" = { braille = "⠤⠤", back = false }                   # U+301C WAVE DASH（Mac などから来る）。～ と同じく無分類
 "「" = { braille = "⠤", class = "open" }
 "」" = { braille = "⠤", class = "close" }
 "『" = { braille = "⠰⠤", class = "open" }
@@ -363,13 +368,13 @@ classes = ["stop", "pause", "open", "close", "inline", "letter"]
 "○" = { braille = "⠐⠵", class = "letter" }
 "★" = { braille = "⠐⠿", class = "letter" }
 "☆" = { braille = "⠐⠿", class = "letter", back = false }
-"□" = { braille = "⠸⠭⠇", class = "inline" }
 "◆" = { braille = "⠐⠽", class = "letter" }
 "◇" = { braille = "⠐⠽", class = "letter", back = false }
 "▲" = { braille = "⠐⠷", class = "letter" }
 "△" = { braille = "⠐⠷", class = "letter", back = false }
 "▼" = { braille = "⠐⠾", class = "letter" }
 "▽" = { braille = "⠐⠾", class = "letter", back = false }
+"□" = { braille = "⠸⠭⠇", class = "inline" }
 "※" = { braille = "⠔⠔", class = "inline" }
 "㍘" = { braille = "⠼⠚⠐⠳", back = false }
 "㍙" = { braille = "⠼⠁⠐⠳", back = false }

@@ -41,6 +41,13 @@ explicit_exit = "⠤"
 min_letters = 5 # 小文字を含み、英字が 5 文字以上の語（Twitter）。大文字だけの語は略称とみなす
 min_blocks = 2  # 2 文字以上の語が、空白で区切られて二つ以上続く（iPad Air）
 
+# 文字として扱う記号（class = "letter"。伏せ字の ○ ★ ◆ ▲ ▼ など）。
+# 前後のマスあけは入れない（読みのモデルが入れる語の切れ目に任せる）。
+# あけずにかなが続くときは、explicit_exit でつなぐ（○○山 ⠐⠵⠐⠵⠤⠌⠵、○○さん は ⠐⠵⠐⠵⠀⠱⠴）。
+# 逆変換は、かなと同じ文字として読む（後ろの ⠤＋かなはつなぎ符）。
+[flags.letter]
+explicit_exit = "⠤"
+
 # ==============================================================
 # クラス遷移
 # ==============================================================
@@ -342,8 +349,8 @@ min_blocks = 2  # 2 文字以上の語が、空白で区切られて二つ以上
 # kana / digit / latin / none / punct / punct.jp / punct.latin は構造から決まる
 # 予約パスなので宣言不可（[transitions] の条件には使える）。
 # 語彙: stop（文末記号） / pause（読点類） / open（開き括弧） / close（閉じ括弧）
-#       / inline（前後をあける記号）
-classes = ["stop", "pause", "open", "close", "inline"]
+#       / inline（前後をあける記号） / letter（文字として扱う記号。伏せ字の ○ など）
+classes = ["stop", "pause", "open", "close", "inline", "letter"]
 
 [table.punct.jp]
 "　" = "⠀⠀"
@@ -409,18 +416,18 @@ classes = ["stop", "pause", "open", "close", "inline"]
 "㋿" = { braille = "⠛⠃⠄", back = false }
 "㈱" = { braille = "⠶⠡⠐⠭⠶", back = false }
 "㈲" = { braille = "⠶⠬⠒⠶", back = false }
-"●" = { braille = "⠐⠵", class = "inline", back = false }
-"◎" = { braille = "⠐⠵", class = "inline", back = false }
-"○" = { braille = "⠐⠵", class = "inline" }
-"★" = { braille = "⠐⠿", class = "inline" }
-"☆" = { braille = "⠐⠿", class = "inline", back = false }
+"●" = { braille = "⠐⠵", class = "letter", back = false }
+"◎" = { braille = "⠐⠵", class = "letter", back = false }
+"○" = { braille = "⠐⠵", class = "letter" }
+"★" = { braille = "⠐⠿", class = "letter" }
+"☆" = { braille = "⠐⠿", class = "letter", back = false }
 "□" = { braille = "⠸⠭⠇", class = "inline" }
-"◆" = { braille = "⠐⠽", class = "inline" }
-"◇" = { braille = "⠐⠽", class = "inline", back = false }
-"▲" = { braille = "⠐⠷", class = "inline" }
-"△" = { braille = "⠐⠷", class = "inline", back = false }
-"▼" = { braille = "⠐⠾", class = "inline" }
-"▽" = { braille = "⠐⠾", class = "inline", back = false }
+"◆" = { braille = "⠐⠽", class = "letter" }
+"◇" = { braille = "⠐⠽", class = "letter", back = false }
+"▲" = { braille = "⠐⠷", class = "letter" }
+"△" = { braille = "⠐⠷", class = "letter", back = false }
+"▼" = { braille = "⠐⠾", class = "letter" }
+"▽" = { braille = "⠐⠾", class = "letter", back = false }
 "※" = { braille = "⠔⠔", class = "inline" }
 "㍘" = { braille = "⠼⠚⠐⠳", back = false }
 "㍙" = { braille = "⠼⠁⠐⠳", back = false }

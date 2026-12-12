@@ -1,4 +1,6 @@
-use crate::table::{CLASS_CLOSE, CLASS_OPEN, PunctCell, foreign_quote_reading_table};
+use crate::table::{
+    CLASS_CLOSE, CLASS_OPEN, PunctCell, foreign_quote_reading_table, is_letter_class,
+};
 use crate::{Result, Table};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -101,9 +103,9 @@ pub struct BackTransState {
     /// 数字・外来語モードで、直前が数字・英字でなく記号（小数点など）か。
     /// 記号の後の ⠤ はつなぎ符でもハイフンでもない（2.「… のような番号の後の開き）。
     after_mark: bool,
-    /// 通常モードで、直前がかなか。かなの後にあけずにかなが続く ⠤ はつなぎ符
-    /// （オ⠤レツ、モモ⠤チャン）。
-    after_kana: bool,
+    /// 通常モードで、直前が文字（かな・伏せ字）なら、その後のつなぎ符。文字の後に
+    /// あけずにかなが続く ⠤ はつなぎ符（オ⠤レツ、モモ⠤チャン、○○⠤ヤマ）。
+    after_letter: Option<char>,
 }
 
 impl Default for BackTransState {
@@ -118,7 +120,7 @@ impl Default for BackTransState {
             word_start: true,
             empty_pair: 0,
             after_mark: false,
-            after_kana: false,
+            after_letter: None,
         }
     }
 }
@@ -321,8 +323,8 @@ fn toggle_side(rest: &[char], bit: u32, empty_pair: u32, state: &BackTransState)
 /// ただし、記号からそのセルを除いた前と後ろが、どちらも空か かな なら、括弧＋かなとも
 /// 読めるので集めない（”＝⠤⠂ は 」＋ッ＝「ア」ッテ とも読める）。
 fn build_toggle_parts(jp: &HashMap<Vec<char>, JpEntry>) -> HashMap<char, Vec<(Vec<char>, usize)>> {
-    let is_kana = |cells: &[char]| jp.get(cells).is_some_and(|e| !e.symbol);
-    let starts_with_kana = |cells: &[char]| (1..=cells.len()).any(|n| is_kana(&cells[..n]));
+    let is_letter = |cells: &[char]| jp.get(cells).is_some_and(|e| e.letter);
+    let starts_with_letter = |cells: &[char]| (1..=cells.len()).any(|n| is_letter(&cells[..n]));
     let toggles: Vec<char> = jp
         .iter()
         .filter_map(|(key, e)| match (&key[..], &e.rev) {
@@ -340,8 +342,8 @@ fn build_toggle_parts(jp: &HashMap<Vec<char>, JpEntry>) -> HashMap<char, Vec<(Ve
                 continue;
             }
             let (before, after) = (&key[..i], &key[i + 1..]);
-            let splits = (before.is_empty() || is_kana(before))
-                && (after.is_empty() || starts_with_kana(after));
+            let splits = (before.is_empty() || is_letter(before))
+                && (after.is_empty() || starts_with_letter(after));
             if !splits {
                 parts.entry(*c).or_default().push((key.clone(), i));
             }
@@ -357,6 +359,8 @@ struct JpEntry {
     /// 記号（`[table.punct.jp]`）なら true、かななら false。
     /// 複数セルの記号は数字・外来語モードの途中でも当てる（そこでモードが終わる）。
     symbol: bool,
+    /// 文字（かな、`class = "letter"` の記号＝伏せ字の ○ など）か。
+    letter: bool,
 }
 
 /// 文字列の最初のセル。空なら None。
@@ -591,7 +595,8 @@ enum Event {
 ///   （「Tシャツ キテ」・「DAISY」ト 「…）。1 セルずつの [`Self::step`] は先が見えないので
 ///   閉じと読む（「X線」は「X」セン… になる）。そのため両者の結果は違うことがある。
 /// - **かなの後の ⠤**: 「 が開いていなければ、かなが続けばつなぎ符（オ⠤レツ は オレツ、
-///   ⠾⠾⠤⠈⠕⠴ は モモチャン。出力しない）。前の行で開いた「の閉じ（…カナ」ト）も
+///   ⠾⠾⠤⠈⠕⠴ は モモチャン。出力しない）。文字として扱う記号（`class = "letter"`、
+///   伏せ字の ○ など）もかなと同じに読む（⠐⠵⠐⠵⠤⠌⠵ は ○○ヤマ）。前の行で開いた「の閉じ（…カナ」ト）も
 ///   同じ並びなので、閉じかぎを落とすことがある。「 が開いていれば閉じ（」ト が多いので、
 ///   英語の後のような先読みはしない）。
 /// - **外国語引用符**（テーブルの `[flags.foreign_quote]`、日本語１級では ⠦ … ⠴）:
@@ -633,6 +638,10 @@ pub struct BrailleBackTranslator {
     foreign_flag: char,
     capital_flag: char,
     explicit_exit: char,
+    /// かな・文字として扱う記号（伏せ字）の後にあけずにかなが続くときのつなぎ符。
+    /// テーブルに宣言がなければ None。
+    kana_exit: Option<char>,
+    letter_exit: Option<char>,
     /// 英語にあけずに続くかなの前のつなぎ符（外字符の後、外国語引用符の後）。
     /// テーブルに宣言がなければ None。
     foreign_exit: Option<char>,
@@ -650,7 +659,12 @@ impl BrailleBackTranslator {
                 // 語境界スペース（" " → ⠀）は逆引きしない（スペースとして別処理）
                 if !key.is_empty() && key.len() <= MAX_SEQ && !key.contains(&SPACE) {
                     let rev = Rev::Text(kana.clone(), 0);
-                    jp.insert(key, JpEntry { rev, symbol: false });
+                    let entry = JpEntry {
+                        rev,
+                        symbol: false,
+                        letter: true,
+                    };
+                    jp.insert(key, entry);
                 }
             }
         }
@@ -659,9 +673,20 @@ impl BrailleBackTranslator {
         let kana_heads: HashSet<char> = jp.keys().map(|key| key[0]).collect();
 
         let mut bits: HashMap<Vec<char>, u32> = HashMap::new();
+        let letters: HashSet<Vec<char>> = table
+            .punct_jp
+            .values()
+            .filter(|cell| cell.back && is_letter_class(&cell.path))
+            .map(|cell| cell.braille.chars().collect())
+            .collect();
         for (key, rev) in build_punct_rev(&table, &table.punct_jp, &mut bits) {
             // かなと重ならないことはテーブルの読み込みで確かめてある（重なればかなが先）
-            jp.entry(key).or_insert(JpEntry { rev, symbol: true });
+            let letter = letters.contains(&key);
+            jp.entry(key).or_insert(JpEntry {
+                rev,
+                symbol: true,
+                letter,
+            });
         }
         let punct_latin: HashMap<char, Rev> =
             build_punct_rev(&table, &table.punct_latin, &mut bits)
@@ -732,6 +757,8 @@ impl BrailleBackTranslator {
             foreign_flag: first(&table.flag_foreign_word.entry_prefix),
             capital_flag: first(&table.flag_capital.entry_prefix),
             explicit_exit,
+            kana_exit: first_cell(&table.flag_digit.explicit_exit),
+            letter_exit: first_cell(&table.flag_letter.explicit_exit),
             foreign_exit: first_cell(&table.flag_foreign_word.explicit_exit),
             quote_exit: first_cell(&table.flag_foreign_quote.explicit_exit),
             unknown_char: BackTransUnknownCharPolicy::default(),
@@ -891,7 +918,7 @@ impl BrailleBackTranslator {
                     state.skip_spaces -= 1;
                     pos += 1;
                     state.word_start = true;
-                    state.after_kana = false;
+                    state.after_letter = None;
                     events.push(Event::Absorb(pos));
                     continue;
                 }
@@ -909,8 +936,16 @@ impl BrailleBackTranslator {
             let (text, used) = self.read(rest, last, &mut state);
             pos += used;
             if used > 0 {
-                state.after_kana =
-                    was_normal && self.jp.get(&rest[..used]).is_some_and(|e| !e.symbol);
+                state.after_letter = match self.jp.get(&rest[..used]) {
+                    Some(e) if was_normal && e.letter => {
+                        if e.symbol {
+                            self.letter_exit
+                        } else {
+                            self.kana_exit
+                        }
+                    }
+                    _ => None,
+                };
             }
             // 次のセルから見て、直前が空白か開き括弧か（外国語引用符と括弧の開きを見分ける）
             let opened = state.empty_pair != 0;
@@ -959,14 +994,14 @@ impl BrailleBackTranslator {
         // 次が ⠰（外字符か 、）や、2 セルのかな（ガ＝⠐⠡）の頭なら、その次まで見る
         let exit = match state.mode {
             Mode::Digit => Some(self.explicit_exit),
-            Mode::Normal if state.after_kana => Some(self.explicit_exit),
+            Mode::Normal => state.after_letter,
             mode => self.latin_exit(mode),
         };
         if exit.is_some_and(|exit| rest[0] == exit) {
             match rest[1..] {
                 [] => return true,
                 [next] if next == self.foreign_flag => return true,
-                [next] if self.kana_heads.contains(&next) && !self.starts_with_kana(&[next]) => {
+                [next] if self.kana_heads.contains(&next) && !self.starts_with_letter(&[next]) => {
                     return true;
                 }
                 _ => {}
@@ -1050,13 +1085,12 @@ impl BrailleBackTranslator {
                     state.capital = Capital::None;
                     return (None, 1);
                 }
-                // かなの直後で、あけずにかなが続く ⠤ → つなぎ符（オ⠤レツ。英語の後と同じ）。
-                // ただし「 が開いていれば閉じ。かなの後は 」ト のような閉じが多いので、
+                // 文字（かな・伏せ字）の直後で、あけずにかなが続く ⠤ → つなぎ符（オ⠤レツ、
+                // ○○⠤ヤマ。英語の後と同じ）。ただし「 が開いていれば閉じ。かなの後は 」ト のような閉じが多いので、
                 // 英語の後のように次の ⠤ を見て決めることはしない
-                if state.after_kana
-                    && cell == self.explicit_exit
+                if state.after_letter == Some(cell)
                     && !self.in_toggle_pair(cell, state)
-                    && self.starts_with_kana(&rest[1..])
+                    && self.starts_with_letter(&rest[1..])
                 {
                     return (None, 1);
                 }
@@ -1098,7 +1132,7 @@ impl BrailleBackTranslator {
                         }
                         // ほかのかな → 閉じ括弧。開きの前は普通あけるので、開いていなければ
                         // 前の行・段落で開いた括弧が閉じている
-                        Some(_) if !after_mark && self.starts_with_kana(&rest[1..]) => {
+                        Some(_) if !after_mark && self.starts_with_letter(&rest[1..]) => {
                             match self.jp.get(&rest[..1]).map(|e| &e.rev) {
                                 Some(rev @ Rev::Toggle { .. }) => {
                                     (Some(rev.emit_side(Side::Close, state)), 1)
@@ -1180,9 +1214,9 @@ impl BrailleBackTranslator {
         )
     }
 
-    /// `cells` がかなで始まるか。
-    fn starts_with_kana(&self, cells: &[char]) -> bool {
-        (1..=cells.len().min(MAX_SEQ)).any(|n| self.jp.get(&cells[..n]).is_some_and(|e| !e.symbol))
+    /// `cells` が文字（かな・伏せ字）で始まるか。
+    fn starts_with_letter(&self, cells: &[char]) -> bool {
+        (1..=cells.len().min(MAX_SEQ)).any(|n| self.jp.get(&cells[..n]).is_some_and(|e| e.letter))
     }
 
     /// `cells` が数字（数符）か、外字符の英字で始まるか。⠰ だけなら 、 かもしれない。
@@ -1228,7 +1262,7 @@ impl BrailleBackTranslator {
     /// 見えている）なら次の同じ括弧で決め（[`Self::next_toggle_closes`]）、
     /// 見えていなければ閉じとみなす。
     fn connects_to_kana(&self, rest: &[char], complete: bool, state: &BackTransState) -> bool {
-        self.starts_with_kana(&rest[1..])
+        self.starts_with_letter(&rest[1..])
             && (!self.in_toggle_pair(rest[0], state) || (complete && self.next_toggle_closes(rest)))
     }
 
@@ -1915,6 +1949,25 @@ mod tests {
         // かえって読み違えるので使わない（英字の後とは違う）
         assert_eq!(t.back_translate("⠤⠾⠾⠤⠈⠕⠴⠤"), "「モモ」チャン」");
         assert_eq!(t.back_translate("⠤⠁⠃⠤⠞⠀⠤⠉⠋⠤⠞"), "「アイ」ト 「ウエ」ト");
+    }
+
+    #[test]
+    fn letter_symbol_connector() {
+        let t = bt();
+        // 伏せ字（class = "letter"）はかなと同じ文字。後ろの ⠤＋かなはつなぎ符
+        assert_eq!(t.back_translate("⠐⠵⠐⠵⠤⠌⠵"), "○○ヤマ");
+        assert_eq!(t.back_translate("⠐⠵⠐⠵⠤⠈⠕⠴"), "○○チャン");
+        assert_eq!(t.back_translate("⠐⠵⠐⠵⠀⠱⠴"), "○○ サン");
+        // 「 が開いていれば閉じ（かなの後と同じ）
+        assert_eq!(t.back_translate("⠤⠐⠵⠐⠵⠤⠈⠕⠴"), "「○○」チャン");
+        // 英字の後の ⠤ の先も文字とみなす
+        assert_eq!(t.back_translate("⠰⠠⠞⠤⠐⠵⠐⠵"), "T○○");
+        // 順変換との往復
+        let conv = crate::JapaneseTranslator::from_embedded().unwrap();
+        for kana in ["○○ヤマ", "○○ サント ▲▲ サン", "★★ホテル"] {
+            let brl = conv.translate(kana).unwrap();
+            assert_eq!(t.back_translate(brl.braille_text()), kana);
+        }
     }
 
     #[test]

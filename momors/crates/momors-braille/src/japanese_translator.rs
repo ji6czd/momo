@@ -1,6 +1,6 @@
 use crate::foreign_quote::{find_spans, translate_span};
 use crate::table::{
-    CLASS_DIGIT, CLASS_KANA, CLASS_LATIN, CLASS_LATIN_QUOTE, CLASS_NONE, PunctCell,
+    CLASS_DIGIT, CLASS_KANA, CLASS_LATIN, CLASS_LATIN_QUOTE, CLASS_NONE, PunctCell, is_letter_class,
 };
 use crate::{Result, Table};
 use std::collections::HashSet;
@@ -319,7 +319,7 @@ impl JapaneseTranslator {
                             prev_class.as_deref(),
                             CLASS_KANA,
                         );
-                        self.push_latin_exit(&mut braille, prev_class.as_deref());
+                        self.push_explicit_exit(&mut braille, prev_class.as_deref());
                         let brl_pos = braille.chars().count();
                         braille.push_str(brl);
                         kana_to_braille.push(brl_pos); // 複合音 1 文字目
@@ -334,7 +334,7 @@ impl JapaneseTranslator {
                 let key = c.to_string();
                 if let Some(brl) = self.table.kana_single.get(&key) {
                     self.push_transition_spaces(&mut braille, prev_class.as_deref(), CLASS_KANA);
-                    self.push_latin_exit(&mut braille, prev_class.as_deref());
+                    self.push_explicit_exit(&mut braille, prev_class.as_deref());
                     brl_pos = braille.chars().count();
                     braille.push_str(brl);
                     prev_class = Some(CLASS_KANA.to_string());
@@ -405,13 +405,15 @@ impl JapaneseTranslator {
         }
     }
 
-    /// 英語の直後に、あけずにかなが続くときのつなぎ符（Xセン、giftケン の ⠤）を挿入する。
-    /// 英語の書き方（外字符・外国語引用符）ごとに、表の `explicit_exit` で宣言する。
+    /// 英語や文字として扱う記号（伏せ字）の直後に、あけずにかなが続くときのつなぎ符
+    /// （Xセン、giftケン、○○ヤマ の ⠤）を挿入する。英語の書き方（外字符・外国語引用符）と
+    /// 文字として扱う記号ごとに、表の `explicit_exit` で宣言する。
     /// [`Self::push_transition_spaces`] の後、かなを書く直前に呼ぶ。
-    fn push_latin_exit(&self, braille: &mut String, prev: Option<&str>) {
+    fn push_explicit_exit(&self, braille: &mut String, prev: Option<&str>) {
         let exit = match prev {
             Some(CLASS_LATIN) => &self.table.flag_foreign_word.explicit_exit,
             Some(CLASS_LATIN_QUOTE) => &self.table.flag_foreign_quote.explicit_exit,
+            Some(path) if is_letter_class(path) => &self.table.flag_letter.explicit_exit,
             _ => return,
         };
         if !braille.ends_with(BRAILLE_SPACE) {
@@ -761,6 +763,24 @@ classes = ["stop", "inline"]
         // あけずにつなぎ符 ⠤ を入れる（"latin -> kana" は宣言していない）
         let r = conv().translate("NHKラジオ").unwrap();
         assert_eq!(r.braille_text(), "⠰⠠⠠⠝⠓⠅⠤⠑⠐⠳⠊");
+    }
+
+    #[test]
+    fn letter_symbol_joins_kana_with_explicit_exit() {
+        // 伏せ字（class = "letter"）は文字扱い。前後のあきは読みのモデルに任せ、
+        // あけずにかなが続けばつなぎ符 ⠤ を入れる
+        let t = conv();
+        let tr = |s: &str| t.translate(s).unwrap().braille_text().to_owned();
+        assert_eq!(tr("○○ヤマ"), "⠐⠵⠐⠵⠤⠌⠵");
+        assert_eq!(tr("○○ サン"), "⠐⠵⠐⠵⠀⠱⠴");
+        assert_eq!(tr("○○ケン△△シ"), "⠐⠵⠐⠵⠤⠫⠴⠐⠷⠐⠷⠤⠳");
+        // かなの後・記号の前には何も入れない
+        assert_eq!(tr("チャン★★。"), "⠈⠕⠴⠐⠿⠐⠿⠲");
+        // back = false の ● も同じクラス
+        assert_eq!(tr("●●ニ"), "⠐⠵⠐⠵⠤⠇");
+        // 無変換の表は [flags.letter] を宣言していないので、つなぎ符も入れない
+        let nc = JapaneseTranslator::from_embedded_name("japanese_no_conversion").unwrap();
+        assert_eq!(nc.translate("○○ヤマ").unwrap().braille_text(), "⠐⠵⠐⠵⠌⠵");
     }
 
     #[test]

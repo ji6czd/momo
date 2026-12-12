@@ -291,8 +291,8 @@ author = "MOMO Project"
 # ここに無い名前はロードエラー（typo 検出）。kana / digit / latin / none /
 # punct / punct.jp / punct.latin は構造から決まる予約パスなので宣言不可。
 # 語彙: stop（文末記号） / pause（読点類） / open（開き括弧） / close（閉じ括弧）
-#       / inline（前後をあける記号）
-classes = ["stop", "pause", "open", "close", "inline"]
+#       / inline（前後をあける記号） / letter（文字として扱う記号。伏せ字の ○ など）
+classes = ["stop", "pause", "open", "close", "inline", "letter"]
 
 [table.punct.jp]
 "　" = "⠀⠀"
@@ -358,18 +358,18 @@ classes = ["stop", "pause", "open", "close", "inline"]
 "㋿" = { braille = "⠛⠃⠄", back = false }
 "㈱" = { braille = "⠶⠡⠐⠭⠶", back = false }
 "㈲" = { braille = "⠶⠬⠒⠶", back = false }
-"●" = { braille = "⠐⠵", class = "inline", back = false }
-"◎" = { braille = "⠐⠵", class = "inline", back = false }
-"○" = { braille = "⠐⠵", class = "inline" }
-"★" = { braille = "⠐⠿", class = "inline" }
-"☆" = { braille = "⠐⠿", class = "inline", back = false }
+"●" = { braille = "⠐⠵", class = "letter", back = false }
+"◎" = { braille = "⠐⠵", class = "letter", back = false }
+"○" = { braille = "⠐⠵", class = "letter" }
+"★" = { braille = "⠐⠿", class = "letter" }
+"☆" = { braille = "⠐⠿", class = "letter", back = false }
 "□" = { braille = "⠸⠭⠇", class = "inline" }
-"◆" = { braille = "⠐⠽", class = "inline" }
-"◇" = { braille = "⠐⠽", class = "inline", back = false }
-"▲" = { braille = "⠐⠷", class = "inline" }
-"△" = { braille = "⠐⠷", class = "inline", back = false }
-"▼" = { braille = "⠐⠾", class = "inline" }
-"▽" = { braille = "⠐⠾", class = "inline", back = false }
+"◆" = { braille = "⠐⠽", class = "letter" }
+"◇" = { braille = "⠐⠽", class = "letter", back = false }
+"▲" = { braille = "⠐⠷", class = "letter" }
+"△" = { braille = "⠐⠷", class = "letter", back = false }
+"▼" = { braille = "⠐⠾", class = "letter" }
+"▽" = { braille = "⠐⠾", class = "letter", back = false }
 "※" = { braille = "⠔⠔", class = "inline" }
 "㍘" = { braille = "⠼⠚⠐⠳", back = false }
 "㍙" = { braille = "⠼⠁⠐⠳", back = false }

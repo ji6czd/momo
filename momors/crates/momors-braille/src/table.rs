@@ -50,6 +50,15 @@ pub(crate) const CLASS_PUNCT_LATIN: &str = "punct.latin";
 /// 逆変換は、この二つで開閉の対を見分ける。
 pub(crate) const CLASS_OPEN: &str = "open";
 pub(crate) const CLASS_CLOSE: &str = "close";
+/// 句読点の意味クラスのうち、文字として扱う記号（伏せ字の ○ など）。前後のあきは
+/// 読みのモデルに任せ、あけずにかなが続けば `[flags.letter]` のつなぎ符でつなぐ。
+/// 逆変換は、かなと同じ文字として読む。
+pub(crate) const CLASS_LETTER: &str = "letter";
+
+/// クラスパス `path` が、文字として扱う記号（[`CLASS_LETTER`]）か。
+pub(crate) fn is_letter_class(path: &str) -> bool {
+    path.starts_with("punct.") && path.rsplit('.').next() == Some(CLASS_LETTER)
+}
 
 /// 予約構造クラス名。`[table.punct] classes`（意味クラス）での宣言は不可。
 /// `punct` / `punct.jp` / `punct.latin` は構造から決まるパスなので同様に宣言不可。
@@ -150,6 +159,9 @@ struct RawFlags {
     /// 外国語引用符。省略可。
     #[serde(default)]
     foreign_quote: ForeignQuoteDef,
+    /// 文字として扱う記号（伏せ字）。省略可。
+    #[serde(default)]
+    letter: LetterDef,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -187,6 +199,15 @@ pub(crate) struct ForeignQuoteDef {
     /// 使わない。二つの条件がどちらも 0 なら、順変換は外国語引用符を書かない。
     #[serde(default)]
     pub min_blocks: usize,
+}
+
+/// 文字として扱う記号（`class = "letter"`、伏せ字の ○ など）の後（`[flags.letter]`）。
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct LetterDef {
+    /// あけずにかなが続くときのつなぎ符（○○ヤマ ⠐⠵⠐⠵⠤⠌⠵）。空（省略時）なら何も書かない。
+    #[serde(default)]
+    pub explicit_exit: String,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -388,6 +409,8 @@ pub struct Table {
     /// 外国語引用符（`[flags.foreign_quote]`）。開きから閉じまでは英語点字
     /// （`foreign_quote_reading_table`）で、順変換が書き、逆変換が読む。宣言が無ければ空。
     pub(crate) flag_foreign_quote: ForeignQuoteDef,
+    /// 文字として扱う記号の後（`[flags.letter]`）。宣言が無ければ空。
+    pub(crate) flag_letter: LetterDef,
     /// クラス遷移 (from, to) → 挿入する点字スペース数。エントリ数は少ないため線形探索。
     pub(crate) transitions: Vec<(String, String, usize)>,
     /// 英語（UEB）の縮約テーブル。綴り（小文字 a–z）→ 縮約定義。
@@ -526,6 +549,7 @@ impl Table {
             },
             flag_foreign_word: FlagDef::default(),
             flag_foreign_quote: ForeignQuoteDef::default(),
+            flag_letter: LetterDef::default(),
             flag_capital: CapitalFlagDef {
                 entry_prefix: raw.indicators.capital,
                 double_entry_prefix: raw.indicators.capital_word,
@@ -596,6 +620,7 @@ impl Table {
             flag_foreign_word: raw.flags.foreign_word,
             flag_capital: raw.flags.capital,
             flag_foreign_quote: raw.flags.foreign_quote,
+            flag_letter: raw.flags.letter,
             transitions,
             // 日本語テーブルは縮約・shortform・形態素境界を持たない
             contractions: HashMap::new(),

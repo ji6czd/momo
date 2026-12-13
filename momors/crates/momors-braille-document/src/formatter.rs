@@ -64,6 +64,9 @@ pub struct PageInfo {
     pub page_number: u32,
     /// このページのページ番号スタイル。
     pub style: PageNumberStyle,
+    /// このページが強制改ページ（[`ParagraphEntry::Break`]）で終わるか。`false` は、
+    /// 行数が満ちて終わった（暗黙の改ページ）か、文書の最後のページ。
+    pub forced_break: bool,
 }
 
 /// 正本から導出された印刷イメージ。ページのリストとして保持する。
@@ -105,19 +108,37 @@ impl FormattedDocument {
     ///
     /// ヘッダ行も 1 行の物理行として含める。エディタ側の都合の値（`is_header`・
     /// `segment_index`・[`PageInfo`]）はファイルに書かれないので落とす。
+    /// 強制改ページで終わるページは、最後の行に改ページの印（[`Line::page_break`]）を付ける
+    /// 行が一つもないページと、空の段落で終わるページには、印だけの空行を置く
+    /// （印だけの空行は読み込みで段落にならないため。ページに余りがなければ空の段落に付ける）。
     pub fn to_print_image(&self) -> PrintImage {
+        let pages = self
+            .pages
+            .iter()
+            .zip(&self.page_info)
+            .map(|(page, info)| {
+                let mut lines: Vec<Line> = page
+                    .iter()
+                    .map(|l| Line::new(l.content.clone(), l.logical_end))
+                    .collect();
+                if info.forced_break {
+                    // 印だけの空行は読み込みで段落にならない。最後の行が空の段落なら、
+                    // 印をそこに付けず印だけの行を足す（ページに余りがあるとき）
+                    let ends_with_empty = lines.last().is_some_and(|l| l.content.is_empty());
+                    if lines.is_empty() || (ends_with_empty && lines.len() < self.lines_per_page) {
+                        lines.push(Line::new("", true));
+                    }
+                    if let Some(last) = lines.last_mut() {
+                        last.page_break = true;
+                    }
+                }
+                lines
+            })
+            .collect();
         PrintImage {
             line_width: self.line_width,
             lines_per_page: self.lines_per_page,
-            pages: self
-                .pages
-                .iter()
-                .map(|page| {
-                    page.iter()
-                        .map(|l| Line::new(l.content.clone(), l.logical_end))
-                        .collect()
-                })
-                .collect(),
+            pages,
         }
     }
 }
@@ -144,6 +165,8 @@ struct ResolvedPage {
     title: Option<String>,
     page_number: u32,
     style: PageNumberStyle,
+    /// 強制改ページ（Break）で終わるページか。
+    forced_break: bool,
 }
 
 /// パス0（平坦化）が出力する1単位。`Break` はコンテンツを一切持たない制御信号で、
@@ -248,6 +271,7 @@ pub fn render(doc: &BrailleDocument) -> FormattedDocument {
                         title: title.clone(),
                         page_number,
                         style,
+                        forced_break: false,
                     });
                     page_number += 1;
                     count = 0;
@@ -262,6 +286,7 @@ pub fn render(doc: &BrailleDocument) -> FormattedDocument {
                     title: title.clone(),
                     page_number,
                     style,
+                    forced_break: true,
                 });
                 page_number += 1;
                 count = 0;
@@ -290,6 +315,7 @@ pub fn render(doc: &BrailleDocument) -> FormattedDocument {
             title,
             page_number,
             style,
+            forced_break: false,
         });
     }
 
@@ -302,6 +328,7 @@ pub fn render(doc: &BrailleDocument) -> FormattedDocument {
             title: rp.title.clone(),
             page_number: rp.page_number,
             style: rp.style,
+            forced_break: rp.forced_break,
         });
 
         let mut page: Vec<RenderedLine> = Vec::with_capacity(rp.lines.len() + 1);
@@ -659,6 +686,43 @@ mod tests {
         ];
         let f = render(&doc);
         assert_eq!(f.page_count(), 2);
+        assert!(f.page_info(0).unwrap().forced_break);
+        assert!(!f.page_info(1).unwrap().forced_break);
+        // 書き出す印刷イメージでは、強制改ページで終わるページの最後の行に印が付く
+        let image = f.to_print_image();
+        assert!(image.pages[0].last().unwrap().page_break);
+        assert!(!image.pages[1].last().unwrap().page_break);
+    }
+
+    #[test]
+    fn print_image_marks_empty_forced_page() {
+        // ヘッダなしで、文書先頭の Break が作る空のページには、印だけの空行を置く
+        let mut doc = doc_from(&[braille_str(1)], config(32, 25, false));
+        doc.paragraphs = vec![
+            ParagraphEntry::Break(PageBreak::default()),
+            ParagraphEntry::Text(vec![Segment::new(braille_str(1), true)]),
+        ];
+        let image = render(&doc).to_print_image();
+        assert_eq!(image.pages[0].len(), 1);
+        assert!(image.pages[0][0].content.is_empty());
+        assert!(image.pages[0][0].page_break);
+    }
+
+    #[test]
+    fn print_image_keeps_empty_paragraph_before_forced_break() {
+        // 空の段落で終わるページの印は、空の段落に付けず印だけの行に置く
+        let mut doc = doc_from(&[braille_str(1)], config(32, 25, false));
+        doc.paragraphs = vec![
+            ParagraphEntry::Text(vec![Segment::new(braille_str(1), true)]),
+            ParagraphEntry::Text(vec![Segment::new("", true)]),
+            ParagraphEntry::Break(PageBreak::default()),
+            ParagraphEntry::Text(vec![Segment::new(braille_str(1), true)]),
+        ];
+        let image = render(&doc).to_print_image();
+        let page = &image.pages[0];
+        assert_eq!(page.len(), 3);
+        assert!(!page[1].page_break);
+        assert!(page[2].content.is_empty() && page[2].page_break);
     }
 
     #[test]

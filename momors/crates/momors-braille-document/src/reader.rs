@@ -5,9 +5,14 @@
 //! 印刷イメージから正本への**復元**だけを受け持つ。印刷イメージにはヘッダ行・
 //! 強制/暗黙の改ページがすべて焼き込まれているので、次の方針で取り除く:
 //!
-//! - 改ページ: ページの生行数が `lines_per_page` に達していれば**暗黙改ページ**
-//!   （リフォーマットで消えてよい）とみなして捨てる。`lines_per_page` 未満で終わって
-//!   いれば**強制改ページ**として直前の物理行に印を付ける。
+//! - 改ページ: 行に改ページの印（BES の `0x0C`、[`Line::page_break`]）があれば、そこで
+//!   **強制改ページ**とする。印は段落の終わりも表す。印が空行に置かれていれば（BES では
+//!   よくある）、その空行は段落にせず、前の行で段落を終える。
+//!   印のないページ（BET や、印を書かない作り方の BES）は、生行数が `lines_per_page` に
+//!   達していれば**暗黙改ページ**（リフォーマットで消えてよい）とみなして捨て、未満で
+//!   終わっていれば強制改ページとして最後の物理行に印を付ける（最終ページは除く）。
+//!
+//! [`Line::page_break`]: momors_braille_format::Line::page_break
 //! - ヘッダ行: 各ページ先頭行を位置で落とす。ただし数符 `⠼` を含む行に限定して誤爆を防ぐ。
 //!   （タイトル・ページ番号の中身の復元は点字→数字の逆変換が入ってから。）
 //! - 物理行は `logical_end` で区切って段落（[`Segment`] の列）へまとめる。
@@ -23,7 +28,10 @@ const NUM_SIGN: char = '⠼'; // U+283C
 struct RawLine {
     content: String,
     logical_end: bool,
+    /// この行で強制改ページになる。
     page_break: bool,
+    /// 強制改ページがファイルの印（`0x0C`）によるか（行数からの推測でないか）。
+    marked: bool,
 }
 
 /// BES バイナリ列（`%BET4`）を読み込んで正本ドキュメントへ復元する。
@@ -56,26 +64,38 @@ fn assemble_document(image: PrintImage) -> BrailleDocument {
     let mut raw: Vec<RawLine> = Vec::new();
     for (i, page) in pages.into_iter().enumerate() {
         let raw_count = page.len();
+        let has_mark = page.iter().any(|l| l.page_break);
         let mut page: Vec<RawLine> = page
             .into_iter()
             .map(|l| RawLine {
                 content: l.content,
                 logical_end: l.logical_end,
-                page_break: false,
+                page_break: l.page_break,
+                marked: l.page_break,
             })
             .collect();
 
-        // 各ページ先頭のヘッダ行を落とす（数符を含む行に限定）。
+        // 各ページ先頭のヘッダ行を落とす（数符を含む行に限定）。ヘッダ行に改ページの印が
+        // あれば、印だけの空行として残す。
         if page
             .first()
             .map(|l| l.content.contains(NUM_SIGN))
             .unwrap_or(false)
         {
-            page.remove(0);
+            let header = page.remove(0);
+            if header.page_break {
+                page.insert(
+                    0,
+                    RawLine {
+                        content: String::new(),
+                        ..header
+                    },
+                );
+            }
         }
 
-        // 生行数が lines_per_page 未満なら強制改ページ（最終ページは対象外）。
-        let forced_break = i + 1 < page_count && raw_count < lines_per_page;
+        // 印のないページは、生行数が lines_per_page 未満なら強制改ページ（最終ページは対象外）。
+        let forced_break = !has_mark && i + 1 < page_count && raw_count < lines_per_page;
         if forced_break {
             if let Some(last) = page.last_mut() {
                 last.page_break = true;
@@ -92,6 +112,15 @@ fn assemble_document(image: PrintImage) -> BrailleDocument {
     let mut paragraphs: Vec<ParagraphEntry> = Vec::new();
     let mut current: Vec<Segment> = Vec::new();
     for line in raw {
+        // 改ページの印だけの空行。空行は段落にせず、段落は前の行で終える
+        if line.marked && line.content.is_empty() {
+            if let Some(last) = current.last_mut() {
+                last.logical_end = true;
+                paragraphs.push(ParagraphEntry::Text(std::mem::take(&mut current)));
+            }
+            paragraphs.push(ParagraphEntry::Break(PageBreak::default()));
+            continue;
+        }
         let logical_end = line.logical_end;
         let forced = line.page_break;
         current.push(Segment {
@@ -225,6 +254,105 @@ mod tests {
         assert_eq!(text2.len(), 2);
         assert!(!text2[0].logical_end);
         assert!(text2[1].logical_end);
+    }
+
+    /// 改ページの印（0x0C）付きの行。BES と同じく論理行の終わりも表す。
+    fn marked(content: &str) -> Line {
+        Line {
+            page_break: true,
+            ..Line::new(content, true)
+        }
+    }
+
+    #[test]
+    fn page_break_mark_is_forced_even_on_full_page() {
+        // 行数が満ちたページでも、印があれば強制改ページ
+        let mut img = image(2, &[vec![("⠁", true)], vec![("⠉", true)]]);
+        img.pages[0].push(marked("⠃"));
+        let doc = assemble_document(img);
+        assert_eq!(doc.paragraphs.len(), 4);
+        assert!(doc.paragraphs[2].is_break());
+        assert_eq!(doc.logical_text(1), "⠃");
+    }
+
+    #[test]
+    fn page_break_mark_on_empty_line_is_not_a_paragraph() {
+        // BES は印を空行に置くことがある。空行は段落にせず、前の行で段落を終える
+        let mut img = image(5, &[vec![("⠁", false)], vec![("⠉", true)]]);
+        img.pages[0].push(marked(""));
+        let doc = assemble_document(img);
+        assert_eq!(doc.paragraphs.len(), 3);
+        let text0 = doc.paragraphs[0].as_text().unwrap();
+        assert_eq!(text0.len(), 1);
+        assert!(text0[0].logical_end);
+        assert!(doc.paragraphs[1].is_break());
+    }
+
+    #[test]
+    fn page_break_mark_on_header_line_is_kept() {
+        // ヘッダ行だけのページに印があれば、ヘッダ行を落としても改ページは残る
+        let header = format!("{}⠼⠁", "⠀".repeat(5));
+        let mut img = image(5, &[vec![], vec![("⠉", true)]]);
+        img.pages[0].push(marked(&header));
+        let doc = assemble_document(img);
+        assert_eq!(doc.paragraphs.len(), 2);
+        assert!(doc.paragraphs[0].is_break());
+    }
+
+    #[test]
+    fn short_page_without_mark_is_forced_only_when_file_has_no_mark() {
+        // 印のあるページでは行数から推測しない（印の行で改ページ）
+        let mut img = image(5, &[vec![("⠁", true)], vec![("⠉", true)]]);
+        img.pages[0].push(marked("⠃"));
+        let doc = assemble_document(img);
+        let breaks = doc.paragraphs.iter().filter(|e| e.is_break()).count();
+        assert_eq!(breaks, 1);
+    }
+
+    #[test]
+    fn forced_break_on_full_page_survives_bes_round_trip() {
+        // 行数がちょうど満ちたところの強制改ページも、BES に書いて読み戻すと残る
+        let config = DocumentConfig {
+            line_width: 32,
+            lines_per_page: 2,
+            page_header: false,
+            title: None,
+            number_start: 1,
+            number_style: PageNumberStyle::Standard,
+        };
+        let mut doc = BrailleDocument::from_paragraphs(&[braille_str(3)], config);
+        doc.paragraphs = vec![
+            ParagraphEntry::Text(vec![Segment::new(braille_str(3), true)]),
+            ParagraphEntry::Text(vec![Segment::new(braille_str(4), true)]),
+            ParagraphEntry::Break(PageBreak::default()),
+            ParagraphEntry::Text(vec![Segment::new(braille_str(5), true)]),
+        ];
+        let read = read_bes(&OutputFormat::Bes.write(&doc)).unwrap();
+        assert_eq!(read.paragraphs, doc.paragraphs);
+    }
+
+    #[test]
+    fn empty_paragraph_before_forced_break_survives_bes_round_trip() {
+        // 改ページの前の空の段落も、改ページだけのページも、BES に書いて読み戻すと残る
+        let config = DocumentConfig {
+            line_width: 32,
+            lines_per_page: 5,
+            page_header: false,
+            title: None,
+            number_start: 1,
+            number_style: PageNumberStyle::Standard,
+        };
+        let mut doc = BrailleDocument::from_paragraphs(&[braille_str(3)], config);
+        doc.paragraphs = vec![
+            ParagraphEntry::Text(vec![Segment::new(braille_str(3), true)]),
+            ParagraphEntry::Break(PageBreak::default()),
+            ParagraphEntry::Text(vec![Segment::new("", true)]),
+            ParagraphEntry::Break(PageBreak::default()),
+            ParagraphEntry::Break(PageBreak::default()),
+            ParagraphEntry::Text(vec![Segment::new(braille_str(5), true)]),
+        ];
+        let read = read_bes(&OutputFormat::Bes.write(&doc)).unwrap();
+        assert_eq!(read.paragraphs, doc.paragraphs);
     }
 
     #[test]

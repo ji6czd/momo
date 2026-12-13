@@ -41,8 +41,8 @@ BES files can also put marks at the end of a line. They are read into `Line` and
 - `wrap_indent` (`0xF6` and a value byte): the number of blank cells to indent each line after
   this one on the same page, until the next such mark. It applies to the first line of a
   paragraph as well as to wrapped lines. The lines are stored without these cells; `write_brf`
-  adds them. A page starts with no indent, and an indent that goes on from the previous page
-  is given again on the page's first line.
+  and `write_base` add them. A page starts with no indent, and an indent that goes on from the
+  previous page is given again on the page's first line.
 - `page_break` (`0x0C`): the author ended the page here (a forced page break). In BES this
   mark also ends the paragraph and takes the place of `0x0D`, so a line with it is read with
   `logical_end` set, and is written with `0x0C` only.
@@ -71,7 +71,7 @@ The print image is returned as written, without interpretation:
 MOMO の点字ファイル形式の読み書きです。すべて印刷イメージ `PrintImage`（ページ × 物理行）を経由し、
 ファイルに書かれているとおりのページ・行を扱います。ヘッダ行の判定や除去、改ページが強制か暗黙かの
 推測、段落への組み直しといった解釈はしません。BES の行末の印（`0xF4` 次の行が見出し、`0xF6`
-次の行からの字下げ（マス数。BRF の書き出しではそのマスを補う）、`0x0C` 作成者が入れた改ページ）は、`Line` の `next_is_heading`・
+次の行からの字下げ（マス数。BRF と BASE の書き出しではそのマスを補う）、`0x0C` 作成者が入れた改ページ）は、`Line` の `next_is_heading`・
 `wrap_indent`・`page_break` に読み、書き出しでも書きます。BES のコントロールエリア、`0xF5` と
 その値（意味は不明）、グラフィック（`0xFC`）は読み飛ばすので、書き出すと失われます。
 

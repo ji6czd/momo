@@ -13,6 +13,11 @@
 //!   末尾の `0x0D` 単独 = ドキュメント終端（論理行終端扱い）。
 //! - 改ページ `0xFD`: ページの区切り。
 //! - 点字セル: `0xA0 + ドットパターン`（6 点のみ。`0xA0..=0xDF`）。
+//! - 行末の印（行末コードの前）: `0xF4` = 次の物理行が見出し、`0xF6` ＋ 値 1 バイト =
+//!   これより後の折り返した行の字下げ、`0x0C` = 作成者が入れた改ページ。
+//!   [`Line`] の `next_is_heading` / `wrap_indent` / `page_break` に読む。
+//!   書き出しは `0x0D`・`0xF6` 値・`0xF4`・`0x0C` の順（手元のファイルと同じ）。
+//!   `0x0C` は `0x0D` の代わりに論理行の終わりも表すので、`0x0C` の行に `0x0D` は書かない。
 
 use crate::error::{Error, Result};
 use crate::image::{Line, PrintImage};
@@ -23,6 +28,9 @@ const PAGE_MARK: u8 = 0xFD;
 const LINE_END: u8 = 0xFE;
 const CR: u8 = 0x0D;
 const EOF_MARK: u8 = 0xFF;
+const HEADING_MARK: u8 = 0xF4;
+const INDENT_MARK: u8 = 0xF6;
+const PAGE_BREAK_MARK: u8 = 0x0C;
 const CELL_BASE: u8 = 0xA0;
 const CELL_MAX: u8 = 0xDF; // 0xA0 + 63
 const BRAILLE_BASE: u32 = 0x2800;
@@ -165,32 +173,38 @@ fn parse_bet_body(bytes: &[u8]) -> Result<PrintImage> {
 /// ページチャンク（先頭 `0xFD` を除いた本体）を物理行に分解する。
 fn parse_page(body: &[u8]) -> Vec<Line> {
     let mut lines = Vec::new();
-    let mut content = String::new();
-    let mut saw_cr = false;
+    let mut line = Line::default();
 
-    for &b in body {
-        match b {
-            CELL_BASE..=CELL_MAX => {
-                content.push(char::from_u32(BRAILLE_BASE + (b - CELL_BASE) as u32).unwrap());
+    let mut i = 0;
+    while i < body.len() {
+        match body[i] {
+            b @ CELL_BASE..=CELL_MAX => {
+                let cell = char::from_u32(BRAILLE_BASE + (b - CELL_BASE) as u32).unwrap();
+                line.content.push(cell);
             }
-            CR => saw_cr = true,
-            LINE_END => {
-                lines.push(Line {
-                    content: std::mem::take(&mut content),
-                    logical_end: saw_cr,
-                });
-                saw_cr = false;
+            CR => line.logical_end = true,
+            HEADING_MARK => line.next_is_heading = true,
+            // 値の 1 バイトはセルとして読まない
+            INDENT_MARK => {
+                if let Some(&value) = body.get(i + 1) {
+                    line.wrap_indent = Some(value.wrapping_sub(CELL_BASE));
+                    i += 1;
+                }
             }
+            // 改ページは 0x0D の代わりに論理行の終わりも表す
+            PAGE_BREAK_MARK => {
+                line.page_break = true;
+                line.logical_end = true;
+            }
+            LINE_END => lines.push(std::mem::take(&mut line)),
             _ => {} // その他の制御バイトは無視
         }
+        i += 1;
     }
 
     // 末尾の 0x0D 単独（FE 省略）で終わる行を取りこぼさない。
-    if !content.is_empty() || saw_cr {
-        lines.push(Line {
-            content,
-            logical_end: saw_cr,
-        });
+    if line != Line::default() {
+        lines.push(line);
     }
 
     lines
@@ -274,16 +288,25 @@ pub fn write_bes(image: &PrintImage) -> Vec<u8> {
                 page_buf.push(CELL_BASE + pattern);
             }
 
-            // 行末コード
-            if is_last_page && is_last_line {
-                // ページ末の最終行: 0x0D のみ (FE 省略可)
+            // 行末コード。論理行終わりは 0x0D + 0xFE、物理行のみ終わり（論理行は
+            // 次行へ継続）は 0xFE。ドキュメントの最終行は 0x0D のみ（FE 省略）
+            // 改ページの印（0x0C）は 0x0D の代わりに論理行の終わりも表す
+            let document_end = is_last_page && is_last_line;
+            if (line.logical_end || document_end) && !line.page_break {
                 page_buf.push(CR);
-            } else if line.logical_end {
-                // 論理行終わり: 0x0D + 0xFE
-                page_buf.push(CR);
-                page_buf.push(LINE_END);
-            } else {
-                // 物理行のみ終わり (論理行は次行へ継続): 0xFE
+            }
+            // 行末の印（0x0D の後、0xFE の前）
+            if let Some(value) = line.wrap_indent {
+                page_buf.push(INDENT_MARK);
+                page_buf.push(CELL_BASE.wrapping_add(value));
+            }
+            if line.next_is_heading {
+                page_buf.push(HEADING_MARK);
+            }
+            if line.page_break {
+                page_buf.push(PAGE_BREAK_MARK);
+            }
+            if !document_end {
                 page_buf.push(LINE_END);
             }
         }
@@ -558,5 +581,125 @@ mod tests {
     fn bes_round_trip_empty() {
         let img = PrintImage::new(32, 22);
         assert_eq!(read_bes(&write_bes(&img)).unwrap(), img);
+    }
+
+    /// ページ本文のバイト列（先頭の 0xFD を除く）を 1 ページだけ持つ BES を組む。
+    fn bes_with_page_body(body: &[u8]) -> Vec<u8> {
+        let mut out = make_bes(32, 22, &[]);
+        out.pop(); // EOF マーカの前にページを挟む
+        let size = 2 + 1 + body.len();
+        out.push((size & 0xFF) as u8);
+        out.push(((size >> 8) & 0xFF) as u8);
+        out.push(PAGE_MARK);
+        out.extend_from_slice(body);
+        out.push(EOF_MARK);
+        out
+    }
+
+    #[test]
+    fn reads_line_end_marks() {
+        // 実ファイル（日本点字委員会の BES）に現れる並び:
+        //   見出しの前の行: …F4 FE、字下げの指定: F6 値 F4 FE ／ 0D F6 A0 FE、
+        //   作成者の改ページ: …0C FE
+        let body = [
+            0xA1,
+            HEADING_MARK,
+            LINE_END, // ⠁ ＋ 次は見出し
+            0xA3,
+            INDENT_MARK,
+            0xAA,
+            HEADING_MARK,
+            LINE_END, // ⠃ ＋ 字下げ 10 ＋ 次も見出し
+            0xA9,
+            CR,
+            INDENT_MARK,
+            0xA0,
+            LINE_END, // ⠉ で論理行終わり ＋ 字下げ 0
+            0xB9,
+            PAGE_BREAK_MARK,
+            LINE_END, // ⠙ ＋ 改ページ
+        ];
+        let page = &read_bes(&bes_with_page_body(&body)).unwrap().pages[0];
+        let heading = Line {
+            next_is_heading: true,
+            ..Line::new("⠁", false)
+        };
+        let indent = Line {
+            wrap_indent: Some(10),
+            next_is_heading: true,
+            ..Line::new("⠃", false)
+        };
+        let reset = Line {
+            wrap_indent: Some(0),
+            ..Line::new("⠉", true)
+        };
+        // 改ページの印は論理行の終わりも表す
+        let page_break = Line {
+            page_break: true,
+            ..Line::new("⠙", true)
+        };
+        assert_eq!(page, &vec![heading, indent, reset, page_break]);
+    }
+
+    #[test]
+    fn indent_value_is_not_read_as_a_cell() {
+        // F6 の値（0xA0..=0xDF）はセルの範囲だが、セルとしては読まない
+        let body = [0xA1, INDENT_MARK, 0xAE, LINE_END];
+        let page = &read_bes(&bes_with_page_body(&body)).unwrap().pages[0];
+        assert_eq!(page[0].content, "⠁");
+        assert_eq!(page[0].wrap_indent, Some(14));
+    }
+
+    #[test]
+    fn bes_round_trip_keeps_line_end_marks() {
+        let mark = |content: &str, logical_end: bool, f: fn(&mut Line)| {
+            let mut line = Line::new(content, logical_end);
+            f(&mut line);
+            line
+        };
+        let img = PrintImage {
+            line_width: 32,
+            lines_per_page: 4,
+            pages: vec![
+                vec![
+                    mark("⠼⠁", false, |l| l.next_is_heading = true),
+                    mark("⠁⠃", false, |l| {
+                        l.wrap_indent = Some(10);
+                        l.next_is_heading = true;
+                    }),
+                    mark("⠉", true, |l| l.wrap_indent = Some(0)),
+                    mark("⠙", true, |l| l.page_break = true),
+                ],
+                vec![mark("⠑", true, |l| l.next_is_heading = true)],
+            ],
+        };
+        let bytes = write_bes(&img);
+        assert_eq!(read_bes(&bytes).unwrap(), img);
+        // 印は 0x0D の後、0xFE の前（実ファイルと同じ順）。改ページの行は 0x0D を書かない
+        let page_start = HEADER_SIZE + EXT_HEADER_SIZE + 1 + 2;
+        assert_eq!(
+            &bytes[page_start..page_start + 19],
+            &[
+                PAGE_MARK,
+                0xDC,
+                0xA1,
+                HEADING_MARK,
+                LINE_END, // ⠼⠁ F4 FE
+                0xA1,
+                0xA3,
+                INDENT_MARK,
+                0xAA,
+                HEADING_MARK,
+                LINE_END, // ⠁⠃ F6 値 F4 FE
+                0xA9,
+                CR,
+                INDENT_MARK,
+                0xA0,
+                LINE_END, // ⠉ 0D F6 A0 FE
+                0xB9,
+                PAGE_BREAK_MARK,
+                LINE_END, // ⠙ 0C FE（0D は書かない）
+            ]
+        );
     }
 }

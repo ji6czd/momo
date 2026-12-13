@@ -33,9 +33,19 @@ fn main() -> momors_braille_format::Result<()> {
 ```
 
 Each `Line` carries `logical_end`: `false` means the paragraph continues on the next physical line
-(a wrap), `true` means it ends there. Japanese braille in these files can be turned back into kana
-with `BrailleBackTranslator` from the sibling crate
-[`momors-braille`](https://crates.io/crates/momors-braille).
+(a wrap), `true` means it ends there.
+
+BES files can also put marks at the end of a line. They are read into `Line` and written back:
+
+- `next_is_heading` (`0xF4`): the next physical line is a heading.
+- `wrap_indent` (`0xF6` and a value byte): the indent of the wrapped lines after this one, until
+  the next such mark. The wrapped lines themselves are stored without these cells.
+- `page_break` (`0x0C`): the author ended the page here (a forced page break). In BES this
+  mark also ends the paragraph and takes the place of `0x0D`, so a line with it is read with
+  `logical_end` set, and is written with `0x0C` only.
+
+Japanese braille in these files can be turned back into kana with `BrailleBackTranslator` from the
+sibling crate [`momors-braille`](https://crates.io/crates/momors-braille).
 
 ## What this crate does not do
 
@@ -43,15 +53,18 @@ The print image is returned as written, without interpretation:
 
 - **Page header lines** (title and page number) are ordinary lines. The crate does not detect or
   remove them.
-- **Page breaks** are kept as page boundaries. The crate does not decide whether a page ended
-  because it was full or because the author forced a break.
+- **Page breaks** are kept as page boundaries. The crate does not guess whether a page ended
+  because it was full or because the author forced a break; it only reports the BES mark
+  (`page_break`) when the file has one.
 - BES stores 6-dot cells only.
 
 ## 日本語
 
 MOMO の点字ファイル形式の読み書きです。すべて印刷イメージ `PrintImage`（ページ × 物理行）を経由し、
 ファイルに書かれているとおりのページ・行を扱います。ヘッダ行の判定や除去、改ページが強制か暗黙かの
-判定、段落への組み直しといった解釈はしません。
+推測、段落への組み直しといった解釈はしません。BES の行末の印（`0xF4` 次の行が見出し、`0xF6`
+折り返した行の字下げ、`0x0C` 作成者が入れた改ページ）は、`Line` の `next_is_heading`・
+`wrap_indent`・`page_break` に読み、書き出しでも書きます。
 
 - BES は読み書き、BET は読み込み、BASE と BRF（NABCC または Unicode 点字）は書き出しに対応します。
 - 点字をかなに戻すには `momors-braille` の `BrailleBackTranslator` を使ってください。

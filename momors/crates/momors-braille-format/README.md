@@ -44,6 +44,11 @@ BES files can also put marks at the end of a line. They are read into `Line` and
   mark also ends the paragraph and takes the place of `0x0D`, so a line with it is read with
   `logical_end` set, and is written with `0x0C` only.
 
+Some parts of a BES file are skipped when reading, so they are not kept and are lost when the
+image is written back: the control area after the extended header (up to the first `0xFF`),
+`0xF5` and its value byte (its meaning is unknown), and graphics (`0xFC`, a 2-byte count, and
+32 bytes for each). Pages larger than 64 KiB, with a 32-bit size, are read.
+
 Japanese braille in these files can be turned back into kana with `BrailleBackTranslator` from the
 sibling crate [`momors-braille`](https://crates.io/crates/momors-braille).
 
@@ -64,7 +69,8 @@ MOMO の点字ファイル形式の読み書きです。すべて印刷イメー
 ファイルに書かれているとおりのページ・行を扱います。ヘッダ行の判定や除去、改ページが強制か暗黙かの
 推測、段落への組み直しといった解釈はしません。BES の行末の印（`0xF4` 次の行が見出し、`0xF6`
 折り返した行の字下げ、`0x0C` 作成者が入れた改ページ）は、`Line` の `next_is_heading`・
-`wrap_indent`・`page_break` に読み、書き出しでも書きます。
+`wrap_indent`・`page_break` に読み、書き出しでも書きます。BES のコントロールエリア、`0xF5` と
+その値（意味は不明）、グラフィック（`0xFC`）は読み飛ばすので、書き出すと失われます。
 
 - BES は読み書き、BET は読み込み、BASE と BRF（NABCC または Unicode 点字）は書き出しに対応します。
 - 点字をかなに戻すには `momors-braille` の `BrailleBackTranslator` を使ってください。

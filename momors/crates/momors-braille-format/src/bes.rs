@@ -18,6 +18,14 @@
 //!   [`Line`] の `next_is_heading` / `wrap_indent` / `page_break` に読む。
 //!   書き出しは `0x0D`・`0xF6` 値・`0xF4`・`0x0C` の順（手元のファイルと同じ）。
 //!   `0x0C` は `0x0D` の代わりに論理行の終わりも表すので、`0x0C` の行に `0x0D` は書かない。
+//! - 読み飛ばすもの（[`PrintImage`] には持たない・書き出しでは失われる）:
+//!   `0xF5` ＋ 値 1 バイト（意味は不明。becnv は `0xF6` と同じ字下げとして扱う）、
+//!   `0xFC` ＋ 個数 2 バイト ＋ 個数 × 32 バイト（グラフィック）、
+//!   BES のコントロールエリア（拡張ヘッダの後、最初の `0xFF` まで）。
+//! - ファイルの終わり: `0xFF`。BET では `0x1A` も（BES ではページのサイズ欄に現れうるので見ない）。
+//! - BES のページのサイズ欄が 0 のときは、続く 4 バイトがサイズ（64 KiB を超えるページ）。
+//!
+//! 読み飛ばす印・構造は、BE の変換プログラム becnv（石田透、1995）の読み方に従う。
 
 use crate::error::{Error, Result};
 use crate::image::{Line, PrintImage};
@@ -31,6 +39,10 @@ const EOF_MARK: u8 = 0xFF;
 const HEADING_MARK: u8 = 0xF4;
 const INDENT_MARK: u8 = 0xF6;
 const PAGE_BREAK_MARK: u8 = 0x0C;
+const INDENT_F5_MARK: u8 = 0xF5;
+const GRAPHIC_MARK: u8 = 0xFC;
+const GRAPHIC_UNIT: usize = 32;
+const DOS_EOF: u8 = 0x1A;
 const CELL_BASE: u8 = 0xA0;
 const CELL_MAX: u8 = 0xDF; // 0xA0 + 63
 const BRAILLE_BASE: u32 = 0x2800;
@@ -96,12 +108,13 @@ fn parse_dimensions(bytes: &[u8]) -> Result<(usize, usize)> {
 fn parse_bes_body(bytes: &[u8]) -> Result<PrintImage> {
     let (line_width, lines_per_page) = parse_dimensions(bytes)?;
 
-    // ヘッダ(512) + 拡張ヘッダ(512) の後にコントロールエリア。
-    // writer は最小構成として 0xFF 1 バイトを書く。
-    let mut pos = HEADER_SIZE + EXT_HEADER_SIZE;
-    if pos < bytes.len() && bytes[pos] == EOF_MARK {
-        pos += 1;
-    }
+    // ヘッダ(512) + 拡張ヘッダ(512) の後にコントロールエリア。最初の 0xFF までを読み飛ばす
+    // （writer は最小構成として 0xFF 1 バイトを書く）。0xFF がなければ、すぐにページが始まるとみる。
+    let start = HEADER_SIZE + EXT_HEADER_SIZE;
+    let mut pos = bytes[start..]
+        .iter()
+        .position(|&b| b == EOF_MARK)
+        .map_or(start, |n| start + n + 1);
 
     // サイズ前置きのページチャンクを順に読む。
     let mut pages: Vec<Vec<Line>> = Vec::new();
@@ -109,22 +122,36 @@ fn parse_bes_body(bytes: &[u8]) -> Result<PrintImage> {
         if pos >= bytes.len() {
             break;
         }
-        // 末尾の EOF マーカ（最終バイトの単独 0xFF）。
+        // 末尾の EOF マーカ（最終バイトの単独 0xFF）。サイズ欄の下位バイトも 0xFF や 0x1A に
+        // なりうるので、最終バイトでなければ終わりとみない。
         if bytes[pos] == EOF_MARK && pos + 1 >= bytes.len() {
             break;
         }
         if pos + 2 > bytes.len() {
             break;
         }
-        let size = bytes[pos] as usize | (bytes[pos + 1] as usize) << 8;
-        if size < 3 {
+        // サイズはサイズ欄を含むページ全体のバイト数。
+        let mut size = bytes[pos] as usize | (bytes[pos + 1] as usize) << 8;
+        let mut field = 2;
+        if size == 0 {
+            // 64 KiB を超えるページ: 続く 4 バイトがサイズ（サイズ欄の 6 バイトを含む）。
+            // 下位 16 ビットはリトルエンディアン、上位 16 ビットは上位バイトが先（becnv と同じ）。
+            let Some(ext) = bytes.get(pos + 2..pos + 6) else {
+                break;
+            };
+            let low = ext[0] as usize | (ext[1] as usize) << 8;
+            let high = (ext[2] as usize) << 8 | ext[3] as usize;
+            size = high << 16 | low;
+            field = 6;
+        }
+        if size < field + 1 {
             break;
         }
         let chunk_end = pos + size;
         if chunk_end > bytes.len() {
             break;
         }
-        let chunk = &bytes[pos + 2..chunk_end];
+        let chunk = &bytes[pos + field..chunk_end];
         if chunk.first() != Some(&PAGE_MARK) {
             break;
         }
@@ -152,13 +179,13 @@ fn parse_bet_body(bytes: &[u8]) -> Result<PrintImage> {
             PAGE_MARK => {
                 pos += 1; // FD をスキップ
                 let page_start = pos;
-                // 次の PAGE_MARK か EOF_MARK までがページ内容。
-                while pos < bytes.len() && bytes[pos] != PAGE_MARK && bytes[pos] != EOF_MARK {
+                // 次の PAGE_MARK かファイルの終わり（0xFF・0x1A）までがページ内容。
+                while pos < bytes.len() && ![PAGE_MARK, EOF_MARK, DOS_EOF].contains(&bytes[pos]) {
                     pos += 1;
                 }
                 pages.push(parse_page(&bytes[page_start..pos]));
             }
-            EOF_MARK => break,
+            EOF_MARK | DOS_EOF => break,
             _ => pos += 1,
         }
     }
@@ -190,6 +217,15 @@ fn parse_page(body: &[u8]) -> Vec<Line> {
                     line.wrap_indent = Some(value.wrapping_sub(CELL_BASE));
                     i += 1;
                 }
+            }
+            // 意味の分からない 0xF5 は、値の 1 バイトごと読み飛ばす
+            INDENT_F5_MARK => i += 1,
+            // グラフィック: 個数（リトルエンディアン 2 バイト）× 32 バイトを読み飛ばす
+            GRAPHIC_MARK => {
+                let count = body
+                    .get(i + 1..i + 3)
+                    .map_or(0, |c| c[0] as usize | (c[1] as usize) << 8);
+                i += 2 + count * GRAPHIC_UNIT;
             }
             // 改ページは 0x0D の代わりに論理行の終わりも表す
             PAGE_BREAK_MARK => {
@@ -648,6 +684,80 @@ mod tests {
         let page = &read_bes(&bes_with_page_body(&body)).unwrap().pages[0];
         assert_eq!(page[0].content, "⠁");
         assert_eq!(page[0].wrap_indent, Some(14));
+    }
+
+    #[test]
+    fn f5_and_its_value_are_skipped() {
+        let body = [0xA1, INDENT_F5_MARK, 0xAE, LINE_END, 0xA3, CR];
+        let page = &read_bes(&bes_with_page_body(&body)).unwrap().pages[0];
+        assert_eq!(page, &lines(&[("⠁", false), ("⠃", true)]));
+    }
+
+    #[test]
+    fn graphic_data_is_skipped() {
+        // 中身にセルや行末と同じ値があっても読まない
+        let mut body = vec![0xA1, GRAPHIC_MARK, 2, 0];
+        body.extend((0..2 * GRAPHIC_UNIT).map(|n| [0xA9, LINE_END, CR, PAGE_MARK][n % 4]));
+        body.extend([0xA3, CR]);
+        let page = &read_bes(&bes_with_page_body(&body)).unwrap().pages[0];
+        assert_eq!(page, &lines(&[("⠁⠃", true)]));
+    }
+
+    #[test]
+    fn control_area_is_skipped_up_to_ff() {
+        let plain = make_bes(32, 22, &[vec![("⠁", false), ("⠃", true)]]);
+        let mut bytes = plain[..HEADER_SIZE + EXT_HEADER_SIZE].to_vec();
+        bytes.extend([0x01, 0xA1, LINE_END, PAGE_MARK]); // コントロールエリアの中身
+        bytes.extend_from_slice(&plain[HEADER_SIZE + EXT_HEADER_SIZE..]);
+        assert_eq!(
+            read_bes(&bytes).unwrap().pages,
+            read_bes(&plain).unwrap().pages
+        );
+    }
+
+    #[test]
+    fn page_size_zero_reads_32bit_size() {
+        let body = [PAGE_MARK, 0xA1, LINE_END, 0xA3, CR];
+        let mut bytes = make_bes(32, 22, &[]);
+        bytes.pop();
+        let size = 6 + body.len();
+        bytes.extend([0, 0, size as u8, 0, 0, 0]);
+        bytes.extend(body);
+        bytes.extend_from_slice(
+            &bes_with_page_body(&[0xA9, CR])[HEADER_SIZE + EXT_HEADER_SIZE + 1..],
+        );
+        let pages = read_bes(&bytes).unwrap().pages;
+        assert_eq!(
+            pages,
+            vec![lines(&[("⠁", false), ("⠃", true)]), lines(&[("⠉", true)])]
+        );
+    }
+
+    #[test]
+    fn page_size_low_byte_may_look_like_an_end_mark() {
+        // サイズの下位バイトが 0x1A（26）や 0xFF（255）になるページも読む
+        for size in [0x1A, 0xFF] {
+            let content = "⠁".repeat(size - 7); // 2 ページ目のサイズがちょうど size
+            let bytes = make_bes(
+                32,
+                22,
+                &[
+                    vec![("⠃", true)],
+                    vec![(content.as_str(), true), ("⠉", true)],
+                ],
+            );
+            let pages = read_bes(&bytes).unwrap().pages;
+            assert_eq!(bytes[HEADER_SIZE + EXT_HEADER_SIZE + 1 + 6] as usize, size);
+            assert_eq!(pages.len(), 2, "size {size:#x}");
+        }
+    }
+
+    #[test]
+    fn dos_eof_ends_a_bet_file() {
+        let mut bet = make_bet(32, 22, &[vec![("⠁", true)]]);
+        bet.pop();
+        bet.extend([DOS_EOF, PAGE_MARK, 0xA3, LINE_END]);
+        assert_eq!(read_bet(&bet).unwrap().pages, vec![lines(&[("⠁", false)])]);
     }
 
     #[test]

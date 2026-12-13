@@ -33,6 +33,9 @@ pub enum PageSeparation {
 /// `line_width` マス以内になり、プリンタ印刷時に行幅超過で意図しない折返しが
 /// 入るのを防ぐ。代償として、この出力からは折返し位置（行末スペース）を
 /// 厳密には再現できない（印刷専用の非可逆形式）。
+///
+/// 字下げの指定（[`Line::wrap_indent`](crate::image::Line::wrap_indent)）は、その分の
+/// 点字スペースを行頭に補って書く（BRF には字下げの指定がないため）。
 pub fn write_brf(
     image: &PrintImage,
     encoding: CellEncoding,
@@ -44,8 +47,13 @@ pub fn write_brf(
         if i > 0 && separation == PageSeparation::FormFeed {
             out.extend_from_slice(b"\x0C\n");
         }
+        // 字下げはページごとに 0 から。指定は、それが付いた行の次の行から効く
+        let mut indent = 0;
         for line in page {
-            push_line(&mut out, &line.content, encoding);
+            push_indented_line(&mut out, &line.content, indent, encoding);
+            if let Some(value) = line.wrap_indent {
+                indent = value as usize;
+            }
         }
         if separation == PageSeparation::Padding {
             out.extend(std::iter::repeat_n(
@@ -72,12 +80,23 @@ where
 
 /// 1 行分のセルを符号化して LF で終える。行末の点字スペースは落とす。
 fn push_line(out: &mut Vec<u8>, cells: &str, encoding: CellEncoding) {
+    push_indented_line(out, cells, 0, encoding);
+}
+
+/// 1 行分のセルを、行頭に `indent` マスの点字スペースを補って符号化し、LF で終える。
+/// 行末の点字スペースは落とす（セルのない行には字下げも補わない）。
+fn push_indented_line(out: &mut Vec<u8>, cells: &str, indent: usize, encoding: CellEncoding) {
     let content = cells.trim_end_matches(BLANK);
+    let indent = if content.is_empty() { 0 } else { indent };
+    let cells = std::iter::repeat_n(BLANK, indent).chain(content.chars());
     match encoding {
-        CellEncoding::Nabcc(case) => {
-            out.extend(content.chars().map(|c| braille_to_nabcc(c, case)));
+        CellEncoding::Nabcc(case) => out.extend(cells.map(|c| braille_to_nabcc(c, case))),
+        CellEncoding::Unicode => {
+            for c in cells {
+                let mut buf = [0u8; 4];
+                out.extend_from_slice(c.encode_utf8(&mut buf).as_bytes());
+            }
         }
-        CellEncoding::Unicode => out.extend_from_slice(content.as_bytes()),
     }
     out.push(b'\n');
 }
@@ -143,6 +162,42 @@ mod tests {
         assert_eq!(
             write_brf(&img, UPPER, PageSeparation::Padding),
             b"A\nB\nC\nD\n\n\n"
+        );
+    }
+
+    #[test]
+    fn wrap_indent_is_written_as_blanks() {
+        // t038 の見出し: 8 マスあけた見出しの行に字下げ 10、最後の行で 0 に戻す。
+        // 指定は次の行から効き、ページが変わると 0 から
+        let mut lines: Vec<Line> = ["⠀⠁", "⠃", "⠉", "⠙"]
+            .iter()
+            .map(|c| Line::new(*c, false))
+            .collect();
+        lines[0].wrap_indent = Some(3);
+        lines[2].wrap_indent = Some(0);
+        let mut next = Line::new("⠑", true);
+        next.wrap_indent = Some(2);
+        let img = PrintImage {
+            line_width: 5,
+            lines_per_page: 22,
+            pages: vec![
+                lines,
+                vec![
+                    Line::new("⠋", false),
+                    next,
+                    Line::new("", true),
+                    Line::new("⠛", true),
+                ],
+            ],
+        };
+        let out = write_brf(&img, CellEncoding::Unicode, PageSeparation::FormFeed);
+        assert_eq!(
+            String::from_utf8(out).unwrap(),
+            "⠀⠁\n⠀⠀⠀⠃\n⠀⠀⠀⠉\n⠙\n\x0C\n⠋\n⠑\n\n⠀⠀⠛\n"
+        );
+        assert_eq!(
+            write_brf(&img, UPPER, PageSeparation::FormFeed)[..10],
+            *b" A\n   B\n  "
         );
     }
 

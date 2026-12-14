@@ -3,6 +3,7 @@ from typing import List, Dict, Tuple
 
 from .utils import (
     CharType,
+    get_basic_char_category,
     get_char_type,
     KURAI_CHARS,
 )
@@ -67,6 +68,49 @@ F_READ_P3 = "read_p3"
 F_NAME_S = "name_s"
 F_NAME_P1 = "name_p1"
 F_NAME_N1 = "name_n1"
+
+# --- [遠い文脈（window=7 だけが持つ 3 字先・3 字前）の特徴量] ---
+# 文字の単字・2 字組・3 字組（値が文字列）
+FAR_CHAR_FEATURES = frozenset(
+    {F_CHAR_P3, F_CHAR_N3, F_BI_P3_P2, F_BI_N2_N3, F_TRI_P3_P2_P1, F_TRI_N1_N2_N3}
+)
+# 字種と確定済みの読み
+FAR_OTHER_FEATURES = frozenset(
+    {F_TYPE_P3, F_TYPE_N3, F_TYPE_TRI_P3_P2_P1, F_TYPE_TRI_N1_N2_N3, F_READ_P3}
+)
+# 読みモデルの学習で遠い文脈のどれを使うか（trainer の --far-context）
+#   all   : すべて使う（従来どおり）
+#   kanji : 文字の単字・2 字組・3 字組は、全部の字が漢字（漢数字を含む）のものだけ使い、
+#           字種と read_p3 は使わない
+FAR_CONTEXT_MODES = ("all", "kanji")
+_KANJI_CATEGORIES = frozenset({CharType.KANJI, CharType.JAPANESE_NUMERIC})
+
+
+def far_context_excluded(key: str, mode: str) -> bool:
+    """読みモデルの学習で、特徴量 `key`（'族=値'）を遠い文脈として外すかを返す。
+
+    3 字先・3 字前の特徴量は読む字と結び付いていないため、「から」「して」のような
+    ありふれたかなの組が、どの字の読みにも同じように効いて揺らす。漢字だけの組
+    （「三人」「日の出」の「出」など）は、二人三人・初日の出のように 3 字先が決め手に
+    なる読みを運ぶ。`kanji` はこの漢字だけの組を残す（2026-12-14 の dev 比較で、
+    w7 の漢字の誤り 740 → 697、w5 は 687）。
+
+    推論側（Rust）の特徴量の計算は変えない。外した特徴量は読みの重みが 0 になり、
+    書き出しで語彙から落ちるので、推論では効かない。境界モデルの特徴量には使わない。
+    """
+    if mode == "all":
+        return False
+    if mode != "kanji":
+        raise ValueError(f"far_context は {FAR_CONTEXT_MODES} のいずれか: {mode!r}")
+    family, _, value = key.partition("=")
+    if family in FAR_OTHER_FEATURES:
+        return True
+    if family in FAR_CHAR_FEATURES:
+        return not value or not all(
+            get_basic_char_category(c) in _KANJI_CATEGORIES for c in value
+        )
+    return False
+
 
 # 特徴量として発火させる人名フラグ値（O は発火させない）
 _NAME_ACTIVE_FLAGS = ("B", "I")

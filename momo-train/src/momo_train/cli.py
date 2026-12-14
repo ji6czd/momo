@@ -49,6 +49,23 @@ def main():
         help="読みモデルに SGDClassifier(loss=hinge) を使用する（メモリ節約、精度やや低下）",
     )
     trainer_parser.add_argument(
+        "--read-c",
+        dest="read_c",
+        type=float,
+        default=None,
+        help="読みモデル(LinearSVC)の C（小さいほど正則化が強く、重みが小さくなる）。"
+        "省略時は窓ごとの既定（window=7/5 は 1.0、window=4 は 0.1）。--sgd とは併用できない",
+    )
+    trainer_parser.add_argument(
+        "--far-context",
+        dest="far_context",
+        default="all",
+        choices=["all", "kanji"],
+        help="読みモデルに使う 3 字先・3 字前の特徴量（window=7 だけ）。all: すべて"
+        "（既定）。kanji: 全部の字が漢字の単字・2 字組・3 字組だけ使い、字種と read_p3 は"
+        "使わない。境界モデルには影響しない",
+    )
+    trainer_parser.add_argument(
         "--jobs",
         type=int,
         default=4,
@@ -94,6 +111,11 @@ def main():
         parser.print_help()
         return
 
+    if args.command == "train" and args.sgd and args.read_c is not None:
+        parser.error("--read-c は LinearSVC 用のため --sgd とは併用できません")
+    if args.command == "train" and args.far_context != "all" and args.window != 7:
+        parser.error("--far-context は --window 7 のときだけ使えます")
+
     if args.command == "createdata":
         out = args.raw.rsplit("_", 1)[0] + "_data.tsv"
         try:
@@ -110,6 +132,8 @@ def main():
             dry_run=args.dry_run,
             use_svc=not args.sgd,
             n_jobs=args.jobs,
+            read_c=args.read_c,
+            far_context=args.far_context,
             name_dict=args.name_dict,
             boundary_algo=args.boundary_algo,
             boundary_n_estimators=args.boundary_n_estimators,

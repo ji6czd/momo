@@ -28,6 +28,8 @@ from .features import (
     F_READ_P1,
     F_READ_P2,
     F_READ_P3,
+    FAR_CONTEXT_MODES,
+    far_context_excluded,
 )
 from .utils import (
     split_on_unescaped_slash,
@@ -607,6 +609,8 @@ def train(
     dry_run: bool = False,
     use_svc: bool = True,
     n_jobs: int = 4,
+    read_c: float | None = None,
+    far_context: str = "all",
     name_dict: str | None = None,
     boundary_algo: str = "gbdt",
     boundary_n_estimators: int = 300,
@@ -631,6 +635,18 @@ def train(
                               predict_proba が使える（漢数字フォールバック判定に使用）。
                               比較・切り戻し用に残置。
 
+    読みモデルの C:
+        read_c を渡すと LinearSVC の C だけを差し替える（省略時は窓ごとの既定:
+        window=7/5 は 1.0、window=4 は 0.1）。使った C は version_info.json の
+        read_c に残す。
+
+    読みモデルの遠い文脈:
+        far_context="kanji"（window=7 だけ）にすると、3 字先・3 字前の特徴量のうち
+        全部の字が漢字の単字・2 字組・3 字組だけを読みモデルの学習に使う
+        （features.far_context_excluded）。語彙はそのまま残し、外す列を学習行列で
+        0 にするので、その重みはちょうど 0 になり書き出しで語彙から落ちる。
+        境界モデルは従来どおり全部の特徴量で学習する（Rust の特徴量の計算と揃える）。
+
     人名特徴量:
         name_dict に人名辞書のパスを指定すると（None のときは tsvdata と同じ
         ディレクトリの person_name_dic.tsv を自動検出）、推論時と同一の辞書マッチで
@@ -642,6 +658,19 @@ def train(
         basename.mbm         - C++/Rust 向け量子化バイナリ（推論用）
         basename.mbmf        - 量子化前 float32 バイナリ（.mbm との比較用サイドカー）
     """
+    if read_c is not None and read_c <= 0:
+        raise ValueError(f"read_c は正の数でなければなりません: {read_c!r}")
+    if far_context not in FAR_CONTEXT_MODES:
+        raise ValueError(
+            f"far_context は {FAR_CONTEXT_MODES} のいずれかでなければなりません: "
+            f"{far_context!r}"
+        )
+    if far_context != "all" and window != 7:
+        raise ValueError(
+            f"far_context={far_context!r} は window=7 のときだけ使えます（遠い文脈を持つのは"
+            f" window=7 だけ）: window={window}"
+        )
+
     name_index: dict = {}
     name_dict_entries = 0
     name_dict_path = name_dict
@@ -705,6 +734,24 @@ def train(
     n_read_feats = sum(1 for k in vect_read.vocabulary_ if _is_read_feature(k))
     print(f"   うち read_p* 特徴量: {n_read_feats}")
     print(f"   読みラベル種類数: {len(set(Y_read))}")
+    if far_context != "all":
+        # 語彙は残し（境界 GBDT のキーは読み語彙の部分集合でなければならない）、
+        # 外す列だけ 0 にする。LinearSVC の重みは学習例の線形結合なので 0 になる。
+        drop_cols = np.array(
+            sorted(
+                i
+                for k, i in vect_read.vocabulary_.items()
+                if far_context_excluded(k, far_context)
+            ),
+            dtype=X_read.indices.dtype,
+        )
+        mask = np.isin(X_read.indices, drop_cols)  # type: ignore[union-attr]
+        X_read.data[mask] = 0  # type: ignore[union-attr]
+        X_read.eliminate_zeros()  # type: ignore[union-attr]
+        print(
+            f"   遠い文脈（far_context={far_context}）: {len(drop_cols)} 列を"
+            f"読みモデルの学習から外した"
+        )
     if dry_run:
         print("⚠️  dry_run=True のため、ここまでで終了します。")
         return
@@ -715,8 +762,13 @@ def train(
         5: dict(C=1.0, max_iter=2000, tol=1e-4, verbose=0),
         4: dict(C=0.1, max_iter=2000, tol=1e-2, verbose=0),
     }[window]
+    # read_c を渡せば C だけ差し替える（tol などは窓ごとの既定のまま）
+    if read_c is not None:
+        svc_params = {**svc_params, "C": read_c}
 
-    algo_name = "LinearSVC" if use_svc else "SGDClassifier loss=hinge"
+    algo_name = (
+        f"LinearSVC C={svc_params['C']:g}" if use_svc else "SGDClassifier loss=hinge"
+    )
     # クラスごとに「当該クラス vs その他」を並列で学習（One-vs-Rest）。
     # 密 coef_ (n_classes×n_features) を一括確保せずメモリを抑える。
     y_arr = np.asarray(Y_read)
@@ -863,6 +915,9 @@ def train(
         "window_size": window,
         "name_dict_entries": name_dict_entries,
     }
+    if use_svc:
+        version_info["read_c"] = svc_params["C"]
+    version_info["far_context"] = far_context
     bundle_buf = io.BytesIO()
     joblib.dump(bundle, bundle_buf, compress=0)
     with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as zf:
@@ -888,7 +943,8 @@ def train(
             print(f"📖 単一文字辞書を同梱: {single_dict_candidate}")
         else:
             single_dict_text = (
-                il_resources.files("momo_train") / f"resources/{SINGLE_CHAR_DICT_FILENAME}"
+                il_resources.files("momo_train")
+                / f"resources/{SINGLE_CHAR_DICT_FILENAME}"
             ).read_text(encoding="utf-8")
             print("📖 単一文字辞書を同梱: パッケージ内蔵リソース")
         zf.writestr(SINGLE_CHAR_DICT_FILENAME, single_dict_text)

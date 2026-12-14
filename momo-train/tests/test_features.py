@@ -3,10 +3,12 @@ features.py の単体テスト
   - get_char_type()
   - get_units()
   - compute_source_features()
+  - far_context_excluded()
 """
 
 import pytest
 from momo_train.features import (
+    far_context_excluded,
     get_char_type,
     get_units,
     compute_source_features,
@@ -316,3 +318,56 @@ class TestReadPrevFeatures:
         seq = self._make_seq("一昨日")
         with pytest.raises(ValueError, match="read_labels"):
             compute_source_features(seq, read_labels=["オトトイ"])
+
+
+# ------------------------------------------------------------------ #
+# far_context_excluded
+# ------------------------------------------------------------------ #
+class TestFarContextExcluded:
+    @pytest.mark.parametrize(
+        "key",
+        [
+            "char_n3=人",
+            "char_p3=二",  # 漢数字も漢字として残す
+            "bi_n2_n3=三人",
+            "bi_p3_p2=甲子",
+            "tri_n1_n2_n3=人三人",
+            "tri_p3_p2_p1=一四日",
+            "char_n3=々",
+        ],
+    )
+    def test_kanji_keeps_all_kanji_far_chars(self, key):
+        assert not far_context_excluded(key, "kanji")
+
+    @pytest.mark.parametrize(
+        "key",
+        [
+            "char_n3=の",
+            "bi_n2_n3=の出",
+            "bi_n2_n3=から",
+            "tri_n1_n2_n3=日の出",
+            "tri_p3_p2_p1=ツアー",
+            "char_p3=A",
+            # 字種・確定済みの読みの遠い特徴量は値によらず外す
+            "type_n3=KANJI",
+            "type_tri_n1_n2_n3=KANJI-KANJI-KANJI",
+            "read_p3=フタ",
+        ],
+    )
+    def test_kanji_drops_others(self, key):
+        assert far_context_excluded(key, "kanji")
+
+    @pytest.mark.parametrize(
+        "key",
+        ["char_n1=の", "bi_n1_n2=から", "tri_s_n1_n2=日の出", "type_n2=KANJI", "read_p2=フタ", "bias"],
+    )
+    def test_near_features_are_never_dropped(self, key):
+        assert not far_context_excluded(key, "kanji")
+
+    @pytest.mark.parametrize("key", ["bi_n2_n3=から", "type_n3=KANJI", "read_p3=フタ"])
+    def test_all_drops_nothing(self, key):
+        assert not far_context_excluded(key, "all")
+
+    def test_unknown_mode_raises(self):
+        with pytest.raises(ValueError):
+            far_context_excluded("char_n3=人", "kana")

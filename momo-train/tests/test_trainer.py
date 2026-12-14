@@ -3,9 +3,16 @@ trainer.py の単体テスト
   - is_suspicious()
   - process_line_to_tsv()
   - KUTOUTEN 定数
+  - train() の read_c（読みモデルの C）と far_context（遠い文脈の選び方）
 """
+import io
+import json
+import zipfile
+
+import joblib
 import pytest
 from momo_train.bracket import ASIDE_TOKEN, INLINE_CLOSE_TOKEN, INLINE_OPEN_TOKEN, LABEL_CONTEXT_ONLY
+from momo_train.features import far_context_excluded
 from momo_train.trainer import (
     KUTOUTEN,
     _check_japanese_reading,
@@ -15,6 +22,7 @@ from momo_train.trainer import (
     create_data,
     is_suspicious,
     process_line_to_tsv,
+    train,
 )
 
 
@@ -438,3 +446,89 @@ class TestKutouten:
     def test_contains_ascii_punctuation(self):
         assert "." in KUTOUTEN
         assert "," in KUTOUTEN
+
+
+# ------------------------------------------------------------------ #
+# train(read_c=..., far_context=...)
+# ------------------------------------------------------------------ #
+_TINY_RAW = (
+    "東京へ行く。\tトー/キョー/エ/ /イ/ク/。",
+    "学校へ行った。\tガッ/コー/エ/ /イ/ッ/タ/。",
+    "京都で会う。\tキョー/ト/デ/ /ア/ウ/。",
+    "大学で学ぶ。\tダイ/ガク/デ/ /マナ/ブ/。",
+    "二人三人と来た。\tフタ/リ/ /3/ニン/ト/ /キ/タ/。",
+)
+
+
+def _train_tiny(tmp_path, window, **kw):
+    """小さな学習データで学習し、(version_info, bundle) を返す。"""
+    raw = tmp_path / "basic_raw.tsv"
+    raw.write_text("\n".join(_TINY_RAW) + "\n", encoding="utf-8")
+    data = tmp_path / "basic_data.tsv"
+    create_data(str(raw), str(data))
+    train(
+        tsvdata=str(data),
+        model_file=None,
+        window=window,
+        n_jobs=1,
+        boundary_n_estimators=2,
+        boundary_num_leaves=4,
+        **kw,
+    )
+    with zipfile.ZipFile(tmp_path / f"basic_data_{window}.zip") as zf:
+        info = json.loads(zf.read("version_info.json"))
+        bundle = joblib.load(io.BytesIO(zf.read(info["model_bundle"])))
+    return info, bundle
+
+
+class TestTrainReadC:
+    def test_read_c_is_recorded(self, tmp_path):
+        info, _ = _train_tiny(tmp_path, 4, read_c=0.25)
+        assert info["read_c"] == 0.25
+
+    def test_window_default_when_omitted(self, tmp_path):
+        # window=4 の既定は C=0.1
+        info, _ = _train_tiny(tmp_path, 4)
+        assert info["read_c"] == 0.1
+
+    @pytest.mark.parametrize("read_c", [0.0, -1.0])
+    def test_non_positive_read_c_raises(self, tmp_path, read_c):
+        with pytest.raises(ValueError, match="read_c"):
+            train(tsvdata=str(tmp_path / "none.tsv"), model_file=None, read_c=read_c)
+
+
+class TestTrainFarContext:
+    def _weighted_keys(self, bundle):
+        nz = bundle.coef_read_sparse.tocsc().getnnz(axis=0)
+        return {k for k, i in bundle.vectorizer_read.vocabulary_.items() if nz[i] > 0}
+
+    def test_kanji_keeps_only_all_kanji_far_features(self, tmp_path):
+        info, bundle = _train_tiny(tmp_path, 7, far_context="kanji")
+        assert info["far_context"] == "kanji"
+        weighted = self._weighted_keys(bundle)
+        # 外した族・値には読みの重みが無い
+        assert not any(far_context_excluded(k, "kanji") for k in weighted)
+        # 漢字だけの遠い組（二 から見た 3 字先 人・2 字組 三人）は残る
+        assert "char_n3=人" in weighted
+        assert "bi_n2_n3=三人" in weighted
+        # 語彙そのものは残す（境界 GBDT のキーは読み語彙の部分集合が前提）
+        assert "type_n3=HIRAGANA" in bundle.vectorizer_read.vocabulary_
+
+    def test_all_is_default_and_keeps_far_features(self, tmp_path):
+        info, bundle = _train_tiny(tmp_path, 7)
+        assert info["far_context"] == "all"
+        weighted = self._weighted_keys(bundle)
+        assert any(far_context_excluded(k, "kanji") for k in weighted)
+
+    def test_kanji_requires_window_7(self, tmp_path):
+        with pytest.raises(ValueError, match="window=7"):
+            train(
+                tsvdata=str(tmp_path / "none.tsv"),
+                model_file=None,
+                window=5,
+                far_context="kanji",
+            )
+
+    def test_unknown_mode_raises(self, tmp_path):
+        with pytest.raises(ValueError, match="far_context"):
+            train(tsvdata=str(tmp_path / "none.tsv"), model_file=None, far_context="kana")

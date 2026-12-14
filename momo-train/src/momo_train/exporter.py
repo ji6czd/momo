@@ -1054,6 +1054,33 @@ def _gbdt_split_usage(booster) -> Tuple[set, set]:
     return used_cats, default_left_columns
 
 
+def _prune_read_weights(bundle: Any, threshold: float | None) -> None:
+    """読みモデルの重みのうち、絶対値が `threshold` 未満のものを 0 にする（その場で書き換える）。
+
+    学習時の枝刈り（`trainer.PRUNE_THRESHOLD`、0.01）は各クラスを学習し終えてから
+    掛けており、学習そのものには影響しない。だから、それより大きいしきい値で
+    ここで枝刈りした結果は、そのしきい値で学習し直した結果と同じになる
+    （学習時のしきい値以下を指定しても何も変わらない）。読みモデルの重みが
+    減るので推論は速くなり、全クラスで重みが 0 になった特徴量は
+    `_live_feature_vocab` が語彙からも除く。精度への影響は dev で測ること。
+
+    `None` なら何もしない。境界モデルには触れない。
+    """
+    if threshold is None:
+        return
+    if not threshold >= 0.0:
+        raise ValueError(f"枝刈りしきい値は 0 以上を指定してください: {threshold}")
+    csr = bundle.coef_read_sparse.tocsr(copy=True)
+    nnz_before = int(np.count_nonzero(csr.data))
+    csr.data[np.abs(csr.data) < threshold] = 0.0
+    csr.eliminate_zeros()
+    bundle.coef_read_sparse = csr
+    print(
+        f"✂️  読みモデルの重みを枝刈り (|w| < {threshold:g}): "
+        f"{nnz_before:,} → {csr.nnz:,} 非ゼロ"
+    )
+
+
 def _live_feature_vocab(
     bundle: Any, vocab: dict, cat_by_id: dict | None, boundary_algo: str
 ) -> dict:
@@ -1385,15 +1412,24 @@ def _write_sections(
 # =====================================================================
 
 
-def export(zip_path: str, out_path: str, *, compact: bool = True) -> None:
+def export(
+    zip_path: str,
+    out_path: str,
+    *,
+    compact: bool = True,
+    prune_threshold: float | None = None,
+) -> None:
     """
     momo の .zip モデルを C++/Rust 向け量子化バイナリ (.mbm) に変換して書き出す。
 
     `compact=True`（既定）はソート済み配列を差分 + varint で書く（flags bit1）。
     `compact=False` は固定幅レイアウト（mmap で借用ロードする道を残すため）。
+    `prune_threshold` を指定すると、読みモデルの重みのうち絶対値がそれ未満のものを
+    0 にしてから書き出す（`_prune_read_weights`）。
     """
     print(f"📦 モデル読み込み中: {zip_path}")
     bundle, name_entries, single_char_text = _load_bundle(zip_path)
+    _prune_read_weights(bundle, prune_threshold)
 
     read_classes = bundle.read_classes  # str array (n_classes,)
     vocab = resolve_read_feature_keys(
@@ -1496,17 +1532,24 @@ def export(zip_path: str, out_path: str, *, compact: bool = True) -> None:
     )
 
 
-def export_float(zip_path: str, out_path: str, *, compact: bool = True) -> None:
+def export_float(
+    zip_path: str,
+    out_path: str,
+    *,
+    compact: bool = True,
+    prune_threshold: float | None = None,
+) -> None:
     """
     momo の .zip モデルを、量子化せず float32 のまま Rust 向けバイナリ (.mbmf) に
     変換して書き出す。`.mbm`（量子化後）と量子化前の状態を比較する用途のサイドカー。
-    `compact` の意味は `export()` と同じ。
+    `compact` と `prune_threshold` の意味は `export()` と同じ。
 
     セクション構成は `.mbm` と同一だが、読みモデル重み・境界モデル重みの2セクション
     だけ quant_scale を持たず、int8 の代わりに float32 でそのまま格納する。
     """
     print(f"📦 モデル読み込み中: {zip_path}")
     bundle, name_entries, single_char_text = _load_bundle(zip_path)
+    _prune_read_weights(bundle, prune_threshold)
 
     read_classes = bundle.read_classes
     vocab = resolve_read_feature_keys(bundle.vectorizer_read.vocabulary_, read_classes)
@@ -1626,10 +1669,28 @@ if __name__ == "__main__":
         action="store_true",
         help="ソート済み配列を差分 + varint で圧縮せず固定幅で書く（mmap 借用ロード向け）",
     )
+    parser.add_argument(
+        "--prune-threshold",
+        type=float,
+        default=None,
+        metavar="T",
+        help="読みモデルの重みのうち絶対値が T 未満のものを 0 にしてから書き出す"
+        "（学習時の枝刈り 0.01 より大きい値で効く。その値で学習し直したのと同じ結果になる）",
+    )
     args = parser.parse_args()
 
     compact = not args.fixed_width
     if args.float:
-        export_float(args.zip_path, args.out_path, compact=compact)
+        export_float(
+            args.zip_path,
+            args.out_path,
+            compact=compact,
+            prune_threshold=args.prune_threshold,
+        )
     else:
-        export(args.zip_path, args.out_path, compact=compact)
+        export(
+            args.zip_path,
+            args.out_path,
+            compact=compact,
+            prune_threshold=args.prune_threshold,
+        )

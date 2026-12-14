@@ -553,6 +553,92 @@ class TestLiveFeatureVocab:
 
 
 # ------------------------------------------------------------------ #
+# 読みモデルの重みの枝刈り（prune_threshold）
+# ------------------------------------------------------------------ #
+from momo_train.exporter import _prune_read_weights  # noqa: E402
+
+
+def _prune_test_zip(tmp_path):
+    """char_s=佐 の列は全クラス 0.02、char_s=藤 の列はクラス1だけ 0.02 のモデルZIP。
+
+    境界（線形）の重みは char_s=佐 の列だけ 0、ほかは 0.3。
+    戻り値: (zip_path, 特徴量数)
+    """
+    feats = [
+        {"bias": 1.0, "char_s=佐": 1.0, "name_s=B": 1.0},
+        {"bias": 1.0, "char_s=藤": 1.0, "name_s=I": 1.0},
+    ]
+    vect = DictVectorizer(sparse=True)
+    X = vect.fit_transform(feats)
+    X.indices = X.indices.astype(np.int32, copy=False)
+    X.indptr = X.indptr.astype(np.int32, copy=False)
+    n_feat = len(vect.vocabulary_)
+    sa = vect.vocabulary_["char_s=佐"]
+    fuji = vect.vocabulary_["char_s=藤"]
+
+    coef = np.array([[0.5] * n_feat, [-0.25] * n_feat], dtype=np.float32)
+    coef[:, sa] = [0.02, -0.02]
+    coef[1, fuji] = 0.02
+    boundary = SGDClassifier(loss="modified_huber", max_iter=10)
+    boundary.fit(X, ["0", "1"])
+    boundary.coef_[:] = 0.3
+    boundary.coef_[0, sa] = 0.0
+
+    bundle = LRModelBundle(
+        vectorizer_read=vect,
+        coef_read_sparse=csr_matrix(coef),
+        intercept_read=np.zeros(2, dtype=np.float32),
+        read_classes=np.array(["サ", "トー"]),
+        vectorizer_boundary=vect,
+        model_boundary=boundary,
+        version_info={},
+    )
+    return _zip_bundle(tmp_path, bundle), n_feat
+
+
+def _read_mbmf_weights(path):
+    """.mbmf（固定幅）から (n_features, 読みモデル重みの値) を読む。"""
+    data = path.read_bytes()
+    n_classes, n_features = struct.unpack_from("<II", data, 8)
+    off = _skip_vocab(data, 16, n_features)
+    off = _skip_labels(data, off, n_classes)
+    _, _, read_data, _ = _read_csc_weights(data, off, n_features, "f")
+    return n_features, read_data
+
+
+class TestPruneThreshold:
+    def test_prunes_small_weights_and_drops_emptied_columns(self, tmp_path):
+        zip_path, n_feat = _prune_test_zip(tmp_path)
+        plain = tmp_path / "plain.mbmf"
+        pruned = tmp_path / "pruned.mbmf"
+        export_float(str(zip_path), str(plain), compact=False)
+        export_float(str(zip_path), str(pruned), compact=False, prune_threshold=0.03)
+
+        n_plain, data_plain = _read_mbmf_weights(plain)
+        assert n_plain == n_feat
+        assert len(data_plain) == 2 * n_feat
+
+        # 0.02 の 3 つが消え、全クラス 0 になった char_s=佐 は語彙からも消える。
+        n_pruned, data_pruned = _read_mbmf_weights(pruned)
+        assert n_pruned == n_feat - 1
+        assert len(data_pruned) == 2 * n_feat - 3
+        assert all(abs(v) >= 0.03 for v in data_pruned)
+
+    def test_threshold_below_all_weights_changes_nothing(self, tmp_path):
+        zip_path, _ = _prune_test_zip(tmp_path)
+        plain = tmp_path / "plain.mbm"
+        pruned = tmp_path / "pruned.mbm"
+        export(str(zip_path), str(plain))
+        export(str(zip_path), str(pruned), prune_threshold=0.01)
+        assert plain.read_bytes() == pruned.read_bytes()
+
+    def test_negative_threshold_raises(self):
+        bundle = SimpleNamespace(coef_read_sparse=csr_matrix(np.ones((1, 2))))
+        with pytest.raises(ValueError, match="0 以上"):
+            _prune_read_weights(bundle, -0.1)
+
+
+# ------------------------------------------------------------------ #
 # 差分 + varint レイアウト（version 0x0A、flags bit1）
 # ------------------------------------------------------------------ #
 from momo_train.exporter import (  # noqa: E402

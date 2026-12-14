@@ -90,7 +90,7 @@ public partial class MainForm : Form
 
         // BERT は Large の読みモデルに BERT 読みモードを足して使う（CLI の --bert と同じ）。
         var modelFile = rdoSmall.Checked ? "basic_data_4.mbm"
-            : rdoMedium.Checked ? "basic_data_5.mbm"
+            : rdoMedium.Checked ? "basic_data_7_compact.mbm"
             : "basic_data_7.mbm";
         var modelPath = FindDataFile(modelFile);
         if (modelPath is null)

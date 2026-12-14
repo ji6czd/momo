@@ -17,12 +17,16 @@ tasks:
       - uv run trainer createdata --raw '{{.DATASET_DIR}}/basic_raw.tsv'
       - uv run makedic {{.DATASET_DIR}}/basic_data.tsv {{.DATASET_DIR}}/single_character_dic.tsv
 
+  # 配布するモデルは 3 つ（2026-12-15 に w5 をやめた）:
+  #   large  basic_data_7.mbm          w7（遠い文脈は漢字だけ）
+  #   medium basic_data_7_compact.mbm  同じ w7 の読みの重みを 0.03 で枝刈りした小さい版（学習はしない）
+  #   small  basic_data_4.mbm          w4（組み込み向け・速さ重視）
   train:
     desc: Train the model (Python)
     deps: [createdata]
     cmds:
       - uv run trainer train --tsv '{{.DATASET_DIR}}/basic_data.tsv' --name-dict '{{.DATASET_DIR}}/person_name_dic.tsv' --window 7 --jobs {{.JOBS}} --boundary-n-estimators 200 --far-context kanji
-      - uv run trainer train --tsv '{{.DATASET_DIR}}/basic_data.tsv' --name-dict '{{.DATASET_DIR}}/person_name_dic.tsv' --window 5 --jobs {{.JOBS}} --boundary-n-estimators 200
+      - uv run python -m momo_train.exporter '{{.DATASET_DIR}}/basic_data_7.zip' '{{.DATASET_DIR}}/basic_data_7_compact.mbm' --prune-threshold 0.03
       - uv run trainer train --tsv '{{.DATASET_DIR}}/basic_data.tsv' --name-dict '{{.DATASET_DIR}}/person_name_dic.tsv' --window 4 --jobs {{.JOBS}} --boundary-n-estimators 100 --boundary-num-leaves 23
 
   test:

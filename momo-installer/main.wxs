@@ -228,8 +228,8 @@
                         <Component Id='DataFiles' Guid='F6FAD1D0-6CFD-49B9-AAFE-84705CF0BFC4'>
                             <File Id='model4' Name='basic_data_4.mbm' DiskId='1'
                                   Source='$(var.StageDir)\data\basic_data_4.mbm' KeyPath='yes'/>
-                            <File Id='model5' Name='basic_data_5.mbm' DiskId='1'
-                                  Source='$(var.StageDir)\data\basic_data_5.mbm'/>
+                            <File Id='model7compact' Name='basic_data_7_compact.mbm' DiskId='1'
+                                  Source='$(var.StageDir)\data\basic_data_7_compact.mbm'/>
                             <File Id='model7' Name='basic_data_7.mbm' DiskId='1'
                                   Source='$(var.StageDir)\data\basic_data_7.mbm'/>
                             <!-- 単一漢字辞書は .mbm に同梱されるため配布しない

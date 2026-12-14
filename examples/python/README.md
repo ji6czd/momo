@@ -29,7 +29,7 @@ uv run main.py
 
 ## 使っている API
 
-- `Predictor.from_bundled(window=7)` — 同梱モデルから予測器を作成
+- `Predictor.from_bundled("large")` — 同梱モデルから予測器を作成（"small" / "medium" / "large"）
 - `predictor.predict(text)` — かな（語間スペース入り）・分かち書き・インデックス対応を返す
 - `BrailleTranslator().translate(kana)` — 語間スペース入りのかなを点字に変換（言語自動判定）
 

@@ -959,7 +959,7 @@ public partial class MainForm : Form
     private static readonly Dictionary<string, (string File, string DisplayName)> Models = new()
     {
         [ModelSmall] = ("basic_data_4.mbm", "Small"),
-        [ModelMedium] = ("basic_data_5.mbm", "Medium"),
+        [ModelMedium] = ("basic_data_7_compact.mbm", "Medium"),
         [ModelLarge] = ("basic_data_7.mbm", "Large"),
         [ModelBert] = ("basic_data_7.mbm", "BERT"),
     };

@@ -22,8 +22,8 @@ def main() -> None:
     # Windows でパイプ/リダイレクト時も日本語が化けないよう UTF-8 に統一する。
     _use_utf8_stdio()
 
-    # 同梱モデル（window=7）から予測器を作成する。初回はモデル読み込みに少し時間がかかる。
-    predictor = Predictor.from_bundled(window=7)
+    # 同梱モデル（large＝window=7）から予測器を作成する。初回はモデル読み込みに少し時間がかかる。
+    predictor = Predictor.from_bundled("large")
     braille = BrailleTranslator()
 
     # 標準入力からテキストを取得する。空行または EOF（Ctrl+Z / パイプ終端）で終了する。

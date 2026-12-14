@@ -33,6 +33,10 @@ fn data_dir() -> PathBuf {
 }
 
 /// モデルサイズの選択肢（`momo` 本体と同じ対応）。
+///
+/// - small: w4（組み込み向け・速さ重視）
+/// - medium: large の読みの重みを枝刈りした小さい版
+/// - large: w7（標準）
 #[derive(Debug, Clone, ValueEnum)]
 enum ModelSize {
     Small,
@@ -44,7 +48,7 @@ impl ModelSize {
     fn file_path(&self) -> &'static str {
         match self {
             ModelSize::Small => "basic_data_4.mbm",
-            ModelSize::Medium => "basic_data_5.mbm",
+            ModelSize::Medium => "basic_data_7_compact.mbm",
             ModelSize::Large => "basic_data_7.mbm",
         }
     }

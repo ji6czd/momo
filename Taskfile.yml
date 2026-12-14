@@ -122,9 +122,9 @@ tasks:
       - espflash flash {{if .PORT}}-p {{.PORT}}{{end}} --flash-size 16mb --flash-mode qio --flash-freq 80mhz --partition-table partitions.csv "{{.ELF}}"
 
   esp:flash-model:
-    desc: Write the window=5 model (.mbm) into the "model" partition (offset 0x400000)
+    desc: Write the compact window=7 model (basic_data_7_compact.mbm) into the "model" partition (offset 0x400000)
     vars:
-      MODEL: "{{.ROOT_DIR}}/dataset/basic_data_5.mbm"
+      MODEL: "{{.ROOT_DIR}}/dataset/basic_data_7_compact.mbm"
     cmds:
       - espflash write-bin {{if .PORT}}-p {{.PORT}}{{end}} 0x400000 "{{.MODEL}}"
 
@@ -215,7 +215,7 @@ tasks:
       - cmd: cp "{{.RELEASE}}/libmomors_ffi.dylib"          "{{.OUT}}/lib/"
         platforms: [darwin]
       - cp "{{.DATA}}/basic_data_4.mbm"                     "{{.OUT}}/data/"
-      - cp "{{.DATA}}/basic_data_5.mbm"                     "{{.OUT}}/data/"
+      - cp "{{.DATA}}/basic_data_7_compact.mbm"             "{{.OUT}}/data/"
       - cp "{{.DATA}}/basic_data_7.mbm"                     "{{.OUT}}/data/"
       - cp "{{.DATA}}/single_character_dic.tsv"             "{{.OUT}}/data/"
       - cp "{{.ROOT_DIR}}/examples/cxx/main.cpp"            "{{.OUT}}/examples/"
@@ -257,7 +257,7 @@ tasks:
       - cmd: cp "{{.RELEASE}}/libmomors_ffi.dylib"          "{{.OUT}}/bin/"
         platforms: [darwin]
       - cp "{{.DATA}}/basic_data_4.mbm"                     "{{.OUT}}/data/"
-      - cp "{{.DATA}}/basic_data_5.mbm"                     "{{.OUT}}/data/"
+      - cp "{{.DATA}}/basic_data_7_compact.mbm"             "{{.OUT}}/data/"
       - cp "{{.DATA}}/basic_data_7.mbm"                     "{{.OUT}}/data/"
       - cp "{{.DATA}}/single_character_dic.tsv"             "{{.OUT}}/data/"
 
@@ -290,7 +290,7 @@ tasks:
       - mkdir -p "{{.OUT}}/data"
       - wasm-pack build momors/crates/momors-wasm --target web --out-dir "{{.OUT}}/pkg"
       - cp "{{.DATA}}/basic_data_4.mbm" "{{.OUT}}/data/"
-      - cp "{{.DATA}}/basic_data_5.mbm" "{{.OUT}}/data/"
+      - cp "{{.DATA}}/basic_data_7_compact.mbm" "{{.OUT}}/data/"
       - cp "{{.DATA}}/basic_data_7.mbm" "{{.OUT}}/data/"
 
   sdk:zip:wasm:
@@ -323,7 +323,7 @@ tasks:
       - cd momors && cargo ndk -t arm64-v8a -t x86_64 -o "{{.OUT}}/jniLibs" build --release -p momors-mobile
       - cd momors && cargo build -p momors-mobile && cargo run -q -p momors-mobile --bin uniffi-bindgen -- generate --library target/debug/momors_mobile.dll --language kotlin --out-dir "{{.OUT}}/kotlin"
       - cp "{{.DATA}}/basic_data_4.mbm" "{{.OUT}}/assets/"
-      - cp "{{.DATA}}/basic_data_5.mbm" "{{.OUT}}/assets/"
+      - cp "{{.DATA}}/basic_data_7_compact.mbm" "{{.OUT}}/assets/"
       - cp "{{.DATA}}/basic_data_7.mbm" "{{.OUT}}/assets/"
 
   sdk:ios:
@@ -340,7 +340,7 @@ tasks:
       - cp "{{.OUT}}/swift/momors_mobileFFI.modulemap" "{{.OUT}}/headers/module.modulemap"
       - xcodebuild -create-xcframework -library momors/target/aarch64-apple-ios/release/libmomors_mobile.a -headers "{{.OUT}}/headers" -library momors/target/aarch64-apple-ios-sim/release/libmomors_mobile.a -headers "{{.OUT}}/headers" -output "{{.OUT}}/MomorsMobile.xcframework"
       - cp "{{.DATA}}/basic_data_4.mbm" "{{.OUT}}/resources/"
-      - cp "{{.DATA}}/basic_data_5.mbm" "{{.OUT}}/resources/"
+      - cp "{{.DATA}}/basic_data_7_compact.mbm" "{{.OUT}}/resources/"
       - cp "{{.DATA}}/basic_data_7.mbm" "{{.OUT}}/resources/"
 
   sdk:zip:android:
@@ -410,19 +410,19 @@ tasks:
       LIC_DST: "{{.ROOT_DIR}}/momors/crates/momors-pyo3/licenses"
     sources:
       - "{{.SRC}}/basic_data_4.mbm"
-      - "{{.SRC}}/basic_data_5.mbm"
+      - "{{.SRC}}/basic_data_7_compact.mbm"
       - "{{.SRC}}/basic_data_7.mbm"
       - "{{.SRC}}/single_character_dic.tsv"
       - "{{.LIC_SRC}}/*.txt"
     generates:
       - "{{.DST}}/basic_data_4.mbm"
-      - "{{.DST}}/basic_data_5.mbm"
+      - "{{.DST}}/basic_data_7_compact.mbm"
       - "{{.DST}}/basic_data_7.mbm"
       - "{{.DST}}/single_character_dic.tsv"
       - "{{.LIC_DST}}/*.txt"
     cmds:
       - cp "{{.SRC}}/basic_data_4.mbm" "{{.DST}}/"
-      - cp "{{.SRC}}/basic_data_5.mbm" "{{.DST}}/"
+      - cp "{{.SRC}}/basic_data_7_compact.mbm" "{{.DST}}/"
       - cp "{{.SRC}}/basic_data_7.mbm" "{{.DST}}/"
       - cp "{{.SRC}}/single_character_dic.tsv" "{{.DST}}/"
       - mkdir -p "{{.LIC_DST}}"
@@ -468,7 +468,7 @@ tasks:
       # 辞書類（single_character_dic.tsv / person_name_dic.tsv）は
       # .mbm に同梱されるため配布しない
       - cp "{{.DATA}}/basic_data_4.mbm"               "{{.STAGE}}/data/"
-      - cp "{{.DATA}}/basic_data_5.mbm"               "{{.STAGE}}/data/"
+      - cp "{{.DATA}}/basic_data_7_compact.mbm"       "{{.STAGE}}/data/"
       - cp "{{.DATA}}/basic_data_7.mbm"               "{{.STAGE}}/data/"
       # エディタの点字セル表示用フォント（システムインストール）
       - cp "{{.ROOT_DIR}}/momo-installer/fonts/sixbraille.ttc" "{{.STAGE}}/fonts/"
@@ -576,18 +576,18 @@ tasks:
       SRC: "{{.ROOT_DIR}}/dataset"
     sources:
       - "{{.SRC}}/basic_data_4.mbm"
-      - "{{.SRC}}/basic_data_5.mbm"
+      - "{{.SRC}}/basic_data_7_compact.mbm"
       - "{{.SRC}}/basic_data_7.mbm"
       - "{{.SRC}}/single_character_dic.tsv"
     generates:
       - "{{.OUT}}/basic_data_4.mbm"
-      - "{{.OUT}}/basic_data_5.mbm"
+      - "{{.OUT}}/basic_data_7_compact.mbm"
       - "{{.OUT}}/basic_data_7.mbm"
       - "{{.OUT}}/single_character_dic.tsv"
     cmds:
       - mkdir -p "{{.OUT}}"
       - cp "{{.SRC}}/basic_data_4.mbm" "{{.OUT}}/"
-      - cp "{{.SRC}}/basic_data_5.mbm" "{{.OUT}}/"
+      - cp "{{.SRC}}/basic_data_7_compact.mbm" "{{.OUT}}/"
       - cp "{{.SRC}}/basic_data_7.mbm" "{{.OUT}}/"
       - cp "{{.SRC}}/single_character_dic.tsv" "{{.OUT}}/"
 

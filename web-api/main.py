@@ -35,26 +35,26 @@ _BERT_DIR = Path(os.environ.get("MOMO_BERT_DIR", Path(__file__).parent / "momo-b
 _BERT_THREADS = int(os.environ.get("MOMO_BERT_THREADS", "1"))
 _HAS_BERT = (_BERT_DIR / "reading_bert.int8.onnx").is_file()
 
-# モデル名 → (ウィンドーサイズ, BERT を使うか, フォームの表示名)
+# モデル名 → (同梱モデルの名前, BERT を使うか, フォームの表示名)
 _models = {
-    "small": (4, False, "Small (約3.2MB)"),
-    "medium": (5, False, "Medium (約7.0MB)"),
-    "large": (7, False, "Large (約9.8MB)"),
+    "small": ("small", False, "Small (約3.4MB)"),
+    "medium": ("medium", False, "Medium (約3.9MB)"),
+    "large": ("large", False, "Large (約8.0MB)"),
 }
 if _HAS_BERT:
     # Large に BERT（読みとマスあけ）を足したもの。精度は上がるが重い。
-    _models["bert"] = (7, True, "BERT (約120MB、Large＋BERT)")
+    _models["bert"] = ("large", True, "BERT (約120MB、Large＋BERT)")
 # 現在キャッシュしているモデル（同時に1つだけ保持）
 _current_model: str = ""
 _current_predictor: Predictor | None = None
 
 
 def _load_predictor(model: str) -> Predictor:
-    window, use_bert, _ = _models[model]
+    bundled, use_bert, _ = _models[model]
     if not use_bert:
-        return Predictor.from_bundled(window=window)
-    # from_bundled は BERT を受けないので、同梱の .mbm をパスで渡す。
-    mbm = Path(momors_py.__file__).parent / f"basic_data_{window}.mbm"
+        return Predictor.from_bundled(bundled)
+    # from_bundled は BERT を受けないので、同梱の .mbm（Large）をパスで渡す。
+    mbm = Path(momors_py.__file__).parent / "basic_data_7.mbm"
     return Predictor(str(mbm), bert=str(_BERT_DIR), bert_threads=_BERT_THREADS)
 
 

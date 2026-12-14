@@ -126,7 +126,7 @@ fn attach_bert(
 ///
 /// ```python
 /// import momors_py
-/// p = momors_py.Predictor("basic_data_5.mbm")
+/// p = momors_py.Predictor("basic_data_7.mbm")
 /// r = p.predict("吾輩は猫である")
 /// print(r.kana)           # カタカナ読み
 /// print(r.source_segmented)  # 分かち書き原文
@@ -226,30 +226,37 @@ impl Predictor {
     /// 同梱モデルから予測器を作成する。
     ///
     /// Args:
-    ///     window: コンテキストウィンドウサイズ（4, 5, 7）。デフォルトは 7。
+    ///     model: 同梱モデルの名前（"small" / "medium" / "large"、`momo --model` と同じ）。
+    ///         デフォルトは "large"。small は w4（組み込み向け・速さ重視）、medium は
+    ///         large の読みの重みを枝刈りした小さい版、large は w7（標準）。
     ///     single_char_dict: 単一文字辞書 TSV のパス（省略可）
     ///     custom_dict: カスタム辞書（フレーズ辞書）TSV のパス（省略可）
     ///     numeric_threshold: 数字ルールベース変換を発動させる自信度の上限
     #[classmethod]
-    #[pyo3(signature = (window=7, *, single_char_dict=None, custom_dict=None, numeric_threshold=0.5))]
+    #[pyo3(signature = (model="large", *, single_char_dict=None, custom_dict=None, numeric_threshold=0.5))]
     fn from_bundled(
         cls: &Bound<'_, PyType>,
-        window: u32,
+        model: &str,
         single_char_dict: Option<&str>,
         custom_dict: Option<&str>,
         numeric_threshold: f32,
     ) -> PyResult<Self> {
-        if !matches!(window, 4 | 5 | 7) {
-            return Err(PyValueError::new_err(format!(
-                "window must be 4, 5, or 7, got {window}"
-            )));
-        }
+        let model_file = match model {
+            "small" => "basic_data_4.mbm",
+            "medium" => "basic_data_7_compact.mbm",
+            "large" => "basic_data_7.mbm",
+            _ => {
+                return Err(PyValueError::new_err(format!(
+                    "model must be \"small\", \"medium\" or \"large\", got {model:?}"
+                )));
+            }
+        };
         let module = cls.py().import("momors_py")?;
         let file: String = module.getattr("__file__")?.extract()?;
         let dir = std::path::Path::new(&file)
             .parent()
             .ok_or_else(|| PyRuntimeError::new_err("Cannot determine module directory"))?;
-        let model_path = dir.join(format!("basic_data_{window}.mbm"));
+        let model_path = dir.join(model_file);
         if !model_path.exists() {
             return Err(PyRuntimeError::new_err(format!(
                 "Bundled model not found: {}",

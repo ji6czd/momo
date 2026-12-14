@@ -47,6 +47,13 @@ exporter.py  ―  momo モデルを C++ 推論エンジン向けバイナリ (.m
   CharSelfCompound2(0xA6) の 2 タイプが共有するが、コードは列内で通し番号なので
   各タイプのぶんは連続した区間になり、cat_code_base で表せる。
 
+  語彙には、推論に効く特徴量だけを書く（`_live_feature_vocab`）。読みモデルの
+  全クラスで重みが 0 で、境界モデルも使わない特徴量（線形なら境界の重みが 0、
+  GBDT ならどの分岐の cats にも出ず、その列の分岐がどれも default_left=False）は
+  書かない。推論側は語彙に無いキーを読み飛ばすので、結果は書いた場合と変わらない。
+  w5 では学習時の語彙の約 45% がこれに当たる。形式は変えていないので version も
+  据え置き。ヘッダの n_features は除いたあとの件数。
+
   この採番し直しに伴い、書き出し側で 3 つの並べ替えを行う:
     1. CSC 重み行列の列をキー順に並べ替える
     2. 線形境界の重みベクトルも同じ順に並べ替える
@@ -743,9 +750,7 @@ class VocabLayout:
         self.cat_remap = cat_remap
 
 
-def _build_csc_weight_bytes(
-    csr, data, n_classes: int, n_features: int, col_order, delta: bool
-) -> bytearray:
+def _build_csc_weight_bytes(csr, data, col_order, delta: bool) -> bytearray:
     """
     読みモデル重みを CSC 形式のバイト列にする（`.mbm` / `.mbmf` 共通）。
 
@@ -756,8 +761,9 @@ def _build_csc_weight_bytes(
     量子化 scale はクラス (行) ごとなので、量子化は行が連続する CSR で済ませて
     から、転置だけをここで行う。
 
-    `col_order[new_fid] = old_fid` で列を並べ替える（version 0x09 で feature_id を
-    キー順に採番し直したため）。
+    `col_order[new_fid] = old_fid` で列を選んで並べ替える（version 0x09 で feature_id を
+    キー順に採番し直したため）。`col_order` に無い列（`_live_feature_vocab` が除いた
+    重み 0 の列）は書かないので、書き出す列数は `len(col_order)` になる。
 
     レイアウト（version 0x09）:
       n_nonzero : uint32
@@ -771,15 +777,14 @@ def _build_csc_weight_bytes(
     `delta=True`（version 0x0A、flags bit1）のときは col_len を値ごとの varint、
     rowind を列ごとの差分 varint 列で書く。data は据え置き。
     """
+    n_classes = csr.shape[0]
     if n_classes > MAX_CLASSES:
         raise ValueError(
             f"n_classes={n_classes} が上限 {MAX_CLASSES} を超えています"
             f"（CSC の行インデックスを uint16 で書くため）"
         )
 
-    csc = sparse.csr_matrix(
-        (data, csr.indices, csr.indptr), shape=(n_classes, n_features)
-    ).tocsc()
+    csc = sparse.csr_matrix((data, csr.indices, csr.indptr), shape=csr.shape).tocsc()
     csc = csc[:, np.asarray(col_order, dtype=np.int64)]
     csc.sort_indices()
 
@@ -1020,6 +1025,85 @@ def _unified_cat(
         )
         return cat_by_id, FLAG_VOCAB_HAS_CAT
     return None, 0x00
+
+
+def _gbdt_split_usage(booster) -> Tuple[set, set]:
+    """GBDT の全分岐から、分岐に出る `(column, code)` と、欠損を左へ送る列を集める。
+
+    戻り値: (used_cats, default_left_columns)
+      used_cats            : どれかの分岐の cats に出る (column, 学習時コード)
+      default_left_columns : default_left=True の分岐を 1 つでも持つ列
+    カテゴリカル分岐（decision_type='=='）でないノードは、書き出し時に
+    `_build_tree_node_bytes` が失敗させる。ここではその列を丸ごと残す側に倒す。
+    """
+    used_cats: set = set()
+    default_left_columns: set = set()
+    stack = [tree["tree_structure"] for tree in booster.dump_model()["tree_info"]]
+    while stack:
+        node = stack.pop()
+        if "leaf_value" in node:
+            continue
+        column = int(node["split_feature"])
+        if node.get("default_left") or node.get("decision_type") != "==":
+            default_left_columns.add(column)
+        else:
+            for c in str(node["threshold"]).split("||"):
+                used_cats.add((column, int(c)))
+        stack.append(node["left_child"])
+        stack.append(node["right_child"])
+    return used_cats, default_left_columns
+
+
+def _live_feature_vocab(
+    bundle: Any, vocab: dict, cat_by_id: dict | None, boundary_algo: str
+) -> dict:
+    """推論に効かない特徴量を語彙から除き、残すキーだけの `{key_str: feature_id}` を返す。
+
+    除くのは、次の 2 つを両方満たすキー:
+      - 読みモデルの全クラスで重みが 0（`PRUNE_THRESHOLD` の枝刈りで消えた列を含む）
+      - 境界モデルも使わない
+          線形 (sgd) : 境界の重みが 0
+          GBDT       : どの分岐の cats にもコードが出ず、その列の分岐がどれも
+                       default_left=False
+
+    除いても推論結果は変わらない。Rust の推論は語彙に無いキーを読み飛ばすので、
+    重み 0 の列が何も足さないのと同じになる。GBDT では語彙に無いキーは欠損として
+    default_left に従うので、default_left=False なら「cats に無いので右」と同じ
+    行き先になる。w5 では語彙の約 45% がこれに当たる（ほとんどが一度しか出ない
+    trigram）。
+
+    残したキーの元の feature_id は、CSC の列と線形境界の重みを引くのに使う
+    （書き出す feature_id は `_plan_vocab_layout` がキー順に採番し直す）。
+    """
+    csr = bundle.coef_read_sparse.tocsr()
+    n_source = csr.shape[1]
+    if len(vocab) != n_source:
+        raise ValueError(
+            f"語彙サイズ {len(vocab)} が読みモデル重みの列数 {n_source} と一致しません"
+        )
+    live = np.zeros(n_source, dtype=bool)
+    live[csr.indices[csr.data != 0]] = True
+    n_read_live = int(live.sum())
+
+    if boundary_algo == "sgd":
+        b_coef = np.asarray(bundle.model_boundary.coef_, dtype=np.float32)
+        if b_coef.ndim == 2:
+            b_coef = b_coef[0]
+        live |= b_coef != 0
+    elif boundary_algo == "gbdt":
+        used_cats, default_left_columns = _gbdt_split_usage(
+            bundle.model_boundary.booster_
+        )
+        for fid, (column, code) in (cat_by_id or {}).items():
+            if column in default_left_columns or (column, code) in used_cats:
+                live[fid] = True
+
+    kept = {key: fid for key, fid in vocab.items() if live[fid]}
+    print(
+        f"🧹 重み 0 の特徴量を語彙から除外: {len(vocab) - len(kept):,} / {len(vocab):,} キー"
+        f"（境界モデルだけが使う {len(kept) - n_read_live:,} キーは残した）"
+    )
+    return kept
 
 
 def _pack_vocab_key(ft: int, ct_vals: list, cp_vals: list, u8_val: int | None) -> int:
@@ -1315,9 +1399,14 @@ def export(zip_path: str, out_path: str, *, compact: bool = True) -> None:
     vocab = resolve_read_feature_keys(
         bundle.vectorizer_read.vocabulary_, read_classes
     )  # {key_str: feature_id}
-    coef_sparse = bundle.coef_read_sparse  # CSR (n_classes × n_features)
+    coef_sparse = bundle.coef_read_sparse  # CSR (n_classes × 学習時の特徴量次元数)
     intercept_r = bundle.intercept_read  # float32 (n_classes,)
     boundary_algo = getattr(bundle, "boundary_algo", "sgd")
+
+    # GBDT 境界のときだけ、カテゴリカル (column, code) を統合語彙に埋め込む。
+    # cat ⊆ 読み語彙 の突合は、重み 0 の特徴量を除く前の語彙で行う。
+    cat_by_id, flags = _unified_cat(bundle, vocab, boundary_algo)
+    vocab = _live_feature_vocab(bundle, vocab, cat_by_id, boundary_algo)
 
     n_classes = len(read_classes)
     n_features = len(vocab)
@@ -1325,8 +1414,6 @@ def export(zip_path: str, out_path: str, *, compact: bool = True) -> None:
     print(f"   クラス数    : {n_classes}")
     print(f"   特徴量次元数: {n_features}")
 
-    # GBDT 境界のときだけ、カテゴリカル (column, code) を統合語彙に埋め込む。
-    cat_by_id, flags = _unified_cat(bundle, vocab, boundary_algo)
     if compact:
         flags |= FLAG_DELTA_VARINT
 
@@ -1347,7 +1434,7 @@ def export(zip_path: str, out_path: str, *, compact: bool = True) -> None:
     read_weight_bytes = bytearray()
     read_weight_bytes += struct.pack(f"<{n_classes}f", *scales_r.tolist())
     read_weight_bytes += _build_csc_weight_bytes(
-        csr, data_int8, n_classes, n_features, layout.old_fid_order, delta=compact
+        csr, data_int8, layout.old_fid_order, delta=compact
     )
 
     # --- 読みモデル intercept ---
@@ -1427,14 +1514,16 @@ def export_float(zip_path: str, out_path: str, *, compact: bool = True) -> None:
     intercept_r = bundle.intercept_read
     boundary_algo = getattr(bundle, "boundary_algo", "sgd")
 
+    # .mbm と同一の統合語彙（feature_id 暗黙 + 任意のカテゴリカル、重み 0 の特徴量は除く）。
+    cat_by_id, flags = _unified_cat(bundle, vocab, boundary_algo)
+    vocab = _live_feature_vocab(bundle, vocab, cat_by_id, boundary_algo)
+
     n_classes = len(read_classes)
     n_features = len(vocab)
 
     print(f"   クラス数    : {n_classes}")
     print(f"   特徴量次元数: {n_features}")
 
-    # .mbm と同一の統合語彙（feature_id 暗黙 + 任意のカテゴリカル）。
-    cat_by_id, flags = _unified_cat(bundle, vocab, boundary_algo)
     if compact:
         flags |= FLAG_DELTA_VARINT
 
@@ -1453,7 +1542,7 @@ def export_float(zip_path: str, out_path: str, *, compact: bool = True) -> None:
     data_f32 = csr.data.astype("<f4", copy=False)
 
     read_weight_bytes = _build_csc_weight_bytes(
-        csr, data_f32, n_classes, n_features, layout.old_fid_order, delta=compact
+        csr, data_f32, layout.old_fid_order, delta=compact
     )
 
     # --- 読みモデル intercept ---

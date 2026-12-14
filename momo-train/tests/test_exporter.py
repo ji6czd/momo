@@ -417,6 +417,142 @@ class TestUnifiedVocab:
 
 
 # ------------------------------------------------------------------ #
+# 重み 0 の特徴量を語彙から除く（_live_feature_vocab）
+# ------------------------------------------------------------------ #
+from types import SimpleNamespace  # noqa: E402
+
+from momo_train.exporter import _live_feature_vocab  # noqa: E402
+
+
+def _zip_bundle(tmp_path, bundle):
+    """LRModelBundle を最小のモデルZIPに詰める。"""
+    buf = io.BytesIO()
+    joblib.dump(bundle, buf)
+    zip_path = tmp_path / "model.zip"
+    with zipfile.ZipFile(zip_path, "w") as zf:
+        zf.writestr("model_bundle.pkl", buf.getvalue())
+        zf.writestr(
+            "version_info.json", json.dumps({"model_bundle": "model_bundle.pkl"})
+        )
+        zf.writestr("single_character_dic.tsv", "漢\tカン\tゲン\n")
+    return zip_path
+
+
+def _section_counts(buf: bytes) -> dict:
+    """統合語彙テーブルのセクションヘッダを読み、{feature_type: 件数} を返す。"""
+    (n_sections,) = struct.unpack_from("<I", buf, 16)
+    counts = {}
+    for i in range(n_sections):
+        ft, _, _, _, count, _, _ = struct.unpack_from("<BBBBIII", buf, 20 + 16 * i)
+        counts[ft] = count
+    return counts
+
+
+def _fake_gbdt_bundle(coef, trees):
+    """dump_model() だけを持つ偽の GBDT 境界モデルのバンドル。"""
+    booster = SimpleNamespace(
+        dump_model=lambda: {"tree_info": [{"tree_structure": t} for t in trees]}
+    )
+    return SimpleNamespace(
+        coef_read_sparse=csr_matrix(np.asarray(coef, dtype=np.float32)),
+        model_boundary=SimpleNamespace(booster_=booster),
+    )
+
+
+def _split(column, threshold, *, default_left=False, decision_type="=="):
+    return {
+        "split_feature": column,
+        "threshold": threshold,
+        "decision_type": decision_type,
+        "default_left": default_left,
+        "left_child": {"leaf_value": 1.0},
+        "right_child": {"leaf_value": -1.0},
+    }
+
+
+class TestLiveFeatureVocab:
+    def test_linear_drops_columns_zero_in_both_models(self, tmp_path):
+        # 読みも境界も重み 0 の char_s=佐 だけを除く。読みが 0 でも境界の重みが
+        # 残る name_n1=I は残す。
+        feats = [
+            {"bias": 1.0, "char_s=佐": 1.0, "name_s=B": 1.0, "name_n1=I": 1.0},
+            {"bias": 1.0, "char_s=藤": 1.0, "name_s=I": 1.0, "name_p1=B": 1.0},
+        ]
+        vect = DictVectorizer(sparse=True)
+        X = vect.fit_transform(feats)
+        X.indices = X.indices.astype(np.int32, copy=False)
+        X.indptr = X.indptr.astype(np.int32, copy=False)
+        n_feat = len(vect.vocabulary_)
+        dead = vect.vocabulary_["char_s=佐"]
+        boundary_only = vect.vocabulary_["name_n1=I"]
+
+        coef = np.array([[0.5] * n_feat, [-0.25] * n_feat], dtype=np.float32)
+        coef[:, [dead, boundary_only]] = 0.0
+        boundary = SGDClassifier(loss="modified_huber", max_iter=10)
+        boundary.fit(X, ["0", "1"])
+        boundary.coef_[:] = 0.3
+        boundary.coef_[0, dead] = 0.0
+
+        bundle = LRModelBundle(
+            vectorizer_read=vect,
+            coef_read_sparse=csr_matrix(coef),
+            intercept_read=np.zeros(2, dtype=np.float32),
+            read_classes=np.array(["サ", "トー"]),
+            vectorizer_boundary=vect,
+            model_boundary=boundary,
+            version_info={},
+        )
+        zip_path = _zip_bundle(tmp_path, bundle)
+        mbm_path = tmp_path / "model.mbm"
+        mbmf_path = tmp_path / "model.mbmf"
+        export(str(zip_path), str(mbm_path), compact=False)
+        export_float(str(zip_path), str(mbmf_path), compact=False)
+
+        for path in (mbm_path, mbmf_path):
+            data = path.read_bytes()
+            _, n_features = struct.unpack_from("<II", data, 8)
+            assert n_features == n_feat - 1
+            counts = _section_counts(data)
+            assert counts[FT.CHAR_SELF] == 1  # char_s=藤 だけ
+            assert counts[FT.NAME_FLAG_NEXT1] == 1  # name_n1=I は残る
+
+        # 境界の重みベクトルも除いた列のぶん短くなる（.mbmf は float32 で末尾から読める）
+        mbmf = mbmf_path.read_bytes()
+        n_classes, n_features = struct.unpack_from("<II", mbmf, 8)
+        off = _skip_vocab(mbmf, 16, n_features)
+        off = _skip_labels(mbmf, off, n_classes)
+        colptr, _, read_data, off = _read_csc_weights(mbmf, off, n_features, "f")
+        assert colptr[-1] == len(read_data) == 2 * (n_feat - 2)
+        off += 4 * n_classes  # intercept_read
+        assert mbmf[off] == 0x00  # algo_tag = 線形
+        b = struct.unpack_from(f"<{n_features}f", mbmf, off + 1)
+        assert all(abs(v - 0.3) < 1e-6 for v in b)
+
+    def test_gbdt_keeps_codes_used_by_splits(self):
+        # 読みの重みは bias だけ。char_s は分岐に出る 字(コード1) だけを残す。
+        vocab = {"bias": 0, "char_s=漢": 1, "char_s=字": 2, "char_s=雨": 3}
+        cat_by_id = {1: (0, 0), 2: (0, 1), 3: (0, 2)}
+        bundle = _fake_gbdt_bundle([[0.5, 0, 0, 0]], [_split(0, "1")])
+        kept = _live_feature_vocab(bundle, vocab, cat_by_id, "gbdt")
+        assert kept == {"bias": 0, "char_s=字": 2}
+
+    def test_gbdt_keeps_whole_column_when_missing_goes_left(self):
+        # default_left=True の分岐を持つ列は、語彙から除くと行き先が「cats に無いので右」
+        # から「欠損なので左」に変わるので、列のキーを全部残す。
+        vocab = {"bias": 0, "char_s=漢": 1, "type_s=KANJI": 2, "type_s=HIRAGANA": 3}
+        cat_by_id = {1: (0, 0), 2: (1, 0), 3: (1, 1)}
+        trees = [_split(1, "1", default_left=True), _split(0, "5")]
+        bundle = _fake_gbdt_bundle([[0.5, 0, 0, 0]], trees)
+        kept = _live_feature_vocab(bundle, vocab, cat_by_id, "gbdt")
+        assert kept == {"bias": 0, "type_s=KANJI": 2, "type_s=HIRAGANA": 3}
+
+    def test_vocab_size_must_match_weight_columns(self):
+        bundle = _fake_gbdt_bundle([[0.5, 0.5]], [])
+        with pytest.raises(ValueError, match="一致しません"):
+            _live_feature_vocab(bundle, {"bias": 0}, {}, "gbdt")
+
+
+# ------------------------------------------------------------------ #
 # 差分 + varint レイアウト（version 0x0A、flags bit1）
 # ------------------------------------------------------------------ #
 from momo_train.exporter import (  # noqa: E402

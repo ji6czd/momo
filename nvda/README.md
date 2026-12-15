@@ -26,6 +26,8 @@ NVDA には点訳エンジンを差し替える公開 API が無い。出力の�
 | `build_addon.py` | wheel から momors_py を取り出して `build/addon/` を組み、`dist/*.nvda-addon` に固める |
 | `bench_engine.py` | 読み込み時間と点訳の速さを測る（診断用） |
 | `bench_long_line.py` | 長い 1 行を momo と NVDA の liblouis（漢点字・UEB 2級）で点訳する時間を比べる（診断用） |
+| `bench_kuraji.py` | インストール済みの日本語版 NVDA の libkuraji（日本語版の点訳エンジン）と momo の速さを、1 行ずつと長い 1 行で比べる（診断用） |
+| `bench_text.py` | ベンチマーク（`bench_*.py`）が点訳させる日本語の文を読む。既定は `dataset/basic_raw.tsv` の第 1 列（原文）で、注釈の印 `{}` `[]` は外す |
 | `snapshot_braille.py` | momors_py の点訳結果を書き出す。速さだけを直したとき、前後で結果が同じか比べる（診断用） |
 | `tests/` | 組み立て済みの engine と momors_py を試す pytest |
 
@@ -35,7 +37,7 @@ NVDA には点訳エンジンを差し替える公開 API が無い。出力の�
 task nvda        # BERT なしの momors_py を作り、nvda/dist/momoBraille-<版>.nvda-addon を作る
 task nvda:test   # 組み立てたもの（nvda/build/addon）を試す
 task dist:nvda   # 組み立てて dist/ に写す（リリースの CI は windows ジョブでこれと nvda:test を回し、ドラフトリリースに添付する）
-uv run --no-project -p 3.13 python -X utf8 nvda/bench_engine.py dataset/sample_sentences.tsv
+uv run --no-project -p 3.13 python -X utf8 nvda/bench_engine.py   # 文は既定で dataset/basic_raw.tsv の原文（--sentences で替えられる）
 ```
 
 ## 設定（NVDA の設定の「momo 点訳」）
@@ -51,4 +53,4 @@ uv run --no-project -p 3.13 python -X utf8 nvda/bench_engine.py dataset/sample_s
 - 点字の入力（逆変換）。入力テーブルは別に選ぶ。
 - カーソル位置のコンピューター点字（`expandAtCursor`）と書式（`typeform`）。
 - 点字の表に無い文字（絵文字など）は momo の既定どおり空白のマスになる。
-- 長い行・段落の上限。NVDA は読みの単位（行か、「段落単位で読む」なら段落）をまるごと点訳させ、本家に長さの上限は無い（ブラウズモードの行だけ 1 行の最大文字数＝既定 100 字で切られる。日本語版の kuraji は 65,536 字で断って liblouis に回すが、実際は MeCab の形態素 1000 個（ふつうの文で約 1,600 字）より後ろを黙って落とす）。momo は large で 8,000 字が約 150 ms、65,536 字が約 1.1 秒（読みの推定がほとんど。liblouis の漢点字は 27 ms）で、折り返しのないエディットで長い行を編集すると、打鍵のたびにこの時間がかかる（2026-12-15 測定、`bench_long_line.py`）。1 行（平均 55 字）ずつなら、中央値で kuraji 2.8 ms・momo large 0.9 ms・small 0.4 ms（インストール版 NVDA 2026.3.1jp の libkuraji を同じ文で測った）。
+- 長い行・段落の上限。NVDA は読みの単位（行か、「段落単位で読む」なら段落）をまるごと点訳させ、本家に長さの上限は無い（ブラウズモードの行だけ 1 行の最大文字数＝既定 100 字で切られる。日本語版の kuraji は 65,536 字で断って liblouis に回すが、実際は MeCab の形態素 1000 個（ふつうの文で約 1,600〜1,700 字）より後ろを黙って落とす）。momo は large で 8,000 字が約 120 ms、65,536 字が約 1.0 秒（読みの推定がほとんど。liblouis の漢点字は 27 ms）で、折り返しのないエディットで長い行を編集すると、打鍵のたびにこの時間がかかる（2026-12-16 測定、`bench_long_line.py`）。basic_raw.tsv の原文 500 行（平均 41 字）を 1 行ずつなら、中央値で kuraji 3.1 ms・momo large 0.7 ms・small 0.3 ms（インストール版 NVDA 2026.3.1jp の libkuraji を同じ文で測った、`bench_kuraji.py`）。

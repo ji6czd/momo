@@ -4,7 +4,8 @@
 
 NVDA は読みの単位（行か段落）をまるごと点訳するので、折り返しのないエディットでは
 何万字の行が来る。momo（組み立て済みアドオンの engine）と、NVDA に入っている liblouis の
-漢点字・UEB 2級を同じ長さで測る。日本語は dataset/sample_sentences.tsv をつなげて使う。
+漢点字・UEB 2級を同じ長さで測る。日本語は dataset/basic_raw.tsv の第 1 列（原文）の、漢字を含む
+行をつなげて使う（読み方は bench_text.py。--sentences で別のファイルも渡せる）。
 先に `task nvda` でアドオンを組み立てておくこと。
 """
 
@@ -20,6 +21,7 @@ PLUGIN_DIR = ROOT / "nvda" / "build" / "addon" / "globalPlugins" / "momoBraille"
 sys.path[:0] = [str(PLUGIN_DIR / "_lib"), str(PLUGIN_DIR)]
 
 import momors_py
+from bench_text import DEFAULT_SENTENCES, japanese_lines
 from engine import MomoEngine
 
 SIZES = (100, 1000, 8000, 65536, 262144)
@@ -59,19 +61,6 @@ def louis_ms(lou, table: str, text: str) -> float:
     return elapsed
 
 
-def japanese_text() -> str:
-    lines = []
-    for raw in (
-        (ROOT / "dataset" / "sample_sentences.tsv")
-        .read_text(encoding="utf-8")
-        .splitlines()
-    ):
-        text = raw.split("\t", 1)[0].strip()
-        if text and any("\u4e00" <= c <= "\u9fff" for c in text):
-            lines.append(text)
-    return "".join(lines)
-
-
 def repeat_to(text: str, n: int) -> str:
     return (text * (n // len(text) + 1))[:n]
 
@@ -79,6 +68,7 @@ def repeat_to(text: str, n: int) -> str:
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--nvda", type=Path, default=Path(r"C:\Program Files\NVDA"))
+    parser.add_argument("--sentences", type=Path, default=DEFAULT_SENTENCES)
     args = parser.parse_args()
     lou = load_louis(args.nvda)
     kantenji = "ja-kantenji.utb,braille-patterns.cti"
@@ -86,7 +76,7 @@ def main() -> None:
     louis_ms(lou, kantenji, "漢字")  # 表の読み込みを測らない
     louis_ms(lou, ueb2, "a")
 
-    jp = japanese_text()
+    jp = "".join(japanese_lines(args.sentences))
     en = (ROOT / "LICENSE").read_text(encoding="utf-8").replace("\n", " ")
     engines = {m: MomoEngine(momors_py, m, cacheSize=0) for m in ("large", "small")}
 

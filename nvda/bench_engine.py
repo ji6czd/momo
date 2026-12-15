@@ -1,9 +1,10 @@
 """組み立て済みアドオンの momo エンジンの読み込み時間と点訳の速さを測る（診断用）。
 
-使い方: uv run --no-project -p 3.13 python -X utf8 nvda/bench_engine.py <テキストファイル> [--lines N]
+使い方: uv run --no-project -p 3.13 python -X utf8 nvda/bench_engine.py [--sentences <ファイル>] [--lines 300]
 
-テキストファイルは 1 行 1 文（タブがあれば 1 列目だけ使う）。NVDA は行が変わるたびに
-その行を点訳し直すので、キャッシュを使わない 1 行の時間と、行をつなげた長い段落の時間を出す。
+日本語は dataset/basic_raw.tsv の第 1 列（原文）の、漢字を含む行から等間隔に --lines 行を取る
+（0 なら全部。読み方は bench_text.py）。NVDA は行が変わるたびにその行を点訳し直すので、
+キャッシュを使わない 1 行の時間と、行をつなげた長い段落の時間を出す。
 先に `task nvda` でアドオンを組み立てておくこと。
 """
 
@@ -23,27 +24,16 @@ PLUGIN_DIR = (
 sys.path[:0] = [str(PLUGIN_DIR / "_lib"), str(PLUGIN_DIR)]
 
 import momors_py
+from bench_text import DEFAULT_SENTENCES, japanese_lines
 from engine import MODELS, MomoEngine
-
-
-def read_lines(path: Path, limit: int) -> list[str]:
-    lines = []
-    for raw in path.read_text(encoding="utf-8").splitlines():
-        text = raw.split("\t", 1)[0].strip()
-        # 読みや点字の行（注釈）は飛ばし、漢字かな交じりの行だけを使う
-        if text and any("一" <= c <= "鿿" for c in text):
-            lines.append(text)
-        if len(lines) >= limit:
-            break
-    return lines
 
 
 def main() -> None:
     parser = argparse.ArgumentParser()
-    parser.add_argument("text", type=Path)
-    parser.add_argument("--lines", type=int, default=300)
+    parser.add_argument("--sentences", type=Path, default=DEFAULT_SENTENCES)
+    parser.add_argument("--lines", type=int, default=300, help="使う行数（0 なら全部）")
     args = parser.parse_args()
-    lines = read_lines(args.text, args.lines)
+    lines = japanese_lines(args.sentences, args.lines)
     chars = sum(len(s) for s in lines)
     paragraph = "".join(lines)
     print(f"{len(lines)} 行・{chars} 字（平均 {chars / len(lines):.0f} 字/行）")

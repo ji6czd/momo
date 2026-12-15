@@ -27,6 +27,7 @@ uv run python 01_split.py             # A1: train/dev 分割（seed 固定）
 uv run python 02_learning_curve.py    # A2: 25/50/75/100% で w7 を学習して dev で評価（学習に時間がかかる）
 uv run python 03_error_breakdown.py   # A3: 誤りを (a) 選び損ね / (b) 辞書にない / (c) まとまり に分解
 uv run python 04_split_audit.py       # A4: 分け方の揺れの一覧
+uv run python 12_prefix_spacing.py    # 一字の接頭語（全・超・本など）の後のあけ・続けの一覧 → dataset/prefix_spacing_lines.tsv
 ```
 
 中間ファイルと結果は `work/`（git 管理外）に出る。

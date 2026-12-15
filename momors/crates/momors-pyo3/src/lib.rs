@@ -1,5 +1,6 @@
 use momors_braille::{
-    BrailleResult as RustBrailleResult, BrailleTranslator as RustBrailleTranslator, Language,
+    BrailleResult as RustBrailleResult, BrailleTranslator as RustBrailleTranslator,
+    EnglishTranslator, JapaneseTranslator, Language, detect_language,
 };
 use momors_core::{
     PredictionResult as RustPredictionResult, Predictor as RustPredictor, PredictorConfig,
@@ -306,13 +307,18 @@ struct BrailleResult {
     braille_to_text: Vec<usize>,
 }
 
+/// 点訳経路の名前（`"japanese"` / `"english"`）。
+fn language_name(language: Language) -> String {
+    match language {
+        Language::Japanese => "japanese".to_string(),
+        Language::English => "english".to_string(),
+    }
+}
+
 impl BrailleResult {
     fn from_rust(r: RustBrailleResult) -> Self {
         Self {
-            language: match r.language() {
-                Language::Japanese => "japanese".to_string(),
-                Language::English => "english".to_string(),
-            },
+            language: language_name(r.language()),
             text: r.text().to_string(),
             braille: r.braille_text().to_string(),
             text_to_braille: r.text_to_braille().to_vec(),
@@ -327,6 +333,86 @@ impl BrailleResult {
         format!(
             "BrailleResult(language={:?}, braille={:?})",
             self.language, self.braille
+        )
+    }
+}
+
+// ============================================================
+// LineResult
+// ============================================================
+
+/// 1行の点訳結果（3層 原文/読み/点字 とインデックス）。`BrailleTranslator.translate_line()` の戻り値。
+///
+/// 予測器の 原文↔かな と点訳器の かな↔点字 を突き合わせて組み立てる（FFI の
+/// `momo_braille_translator_translate_w` と同じ規則）。英語行は予測を通さないので、
+/// 読み層は原文と同一（恒等写像）になる。インデックスはどれもコードポイント単位。
+#[pyclass(get_all)]
+struct LineResult {
+    /// 点訳した経路（`"japanese"` / `"english"`）
+    language: String,
+    /// 原文（漢字かな交じり。点訳器へ渡す前のテキスト）
+    source: String,
+    /// 読み（日本語=かな / 英語=原文）
+    reading: String,
+    /// 点字文字列
+    braille: String,
+    /// 読み文字インデックス → 原文文字インデックス
+    reading_to_source: Vec<usize>,
+    /// 原文文字インデックス → 読み文字インデックスのリスト
+    source_to_reading: Vec<Vec<usize>>,
+    /// 点字セルインデックス → 原文文字インデックス
+    braille_to_source: Vec<usize>,
+    /// 原文文字インデックス → 点字セルインデックスのリスト（昇順。点字を生まない文字は空）
+    source_to_braille: Vec<Vec<usize>>,
+    /// 日本語予測（かな）を通したか。英語行では偽
+    has_prediction: bool,
+}
+
+impl LineResult {
+    /// 点訳結果と（日本語行なら）予測結果から 3層を組み立てる。
+    fn new(source: &str, inner: RustBrailleResult, pred: Option<RustPredictionResult>) -> Self {
+        let source_count = source.chars().count();
+        let braille_count = inner.braille_char_count();
+        let (reading_to_source, source_to_reading, braille_to_source) = match &pred {
+            // 日本語行: 原文↔かな は予測器が持つ。点字→原文は かな経由で合成する。
+            Some(pred) => (
+                pred.kana_to_source_char(),
+                pred.source_to_kana_char(),
+                pred.braille_char_to_source(inner.text_to_braille(), braille_count),
+            ),
+            // 英語行: 読み層＝原文（恒等）。点字→原文は点訳器の 点字→テキスト そのもの。
+            None => (
+                (0..source_count).collect(),
+                (0..source_count).map(|i| vec![i]).collect(),
+                inner.braille_to_text().to_vec(),
+            ),
+        };
+        let mut source_to_braille = vec![Vec::new(); source_count];
+        for (cell, &s) in braille_to_source.iter().enumerate() {
+            if s < source_count {
+                source_to_braille[s].push(cell);
+            }
+        }
+        Self {
+            language: language_name(inner.language()),
+            source: source.to_owned(),
+            reading: inner.text().to_owned(),
+            braille: inner.braille_text().to_owned(),
+            reading_to_source,
+            source_to_reading,
+            braille_to_source,
+            source_to_braille,
+            has_prediction: pred.is_some(),
+        }
+    }
+}
+
+#[pymethods]
+impl LineResult {
+    fn __repr__(&self) -> String {
+        format!(
+            "LineResult(language={:?}, source={:?}, braille={:?})",
+            self.language, self.source, self.braille
         )
     }
 }
@@ -350,12 +436,53 @@ struct BrailleTranslator {
 
 #[pymethods]
 impl BrailleTranslator {
-    /// 組み込みテーブルで変換器を作成する。
+    /// 組み込みテーブルを名前で指定して変換器を作成する。
+    ///
+    /// Args:
+    ///     japanese: 日本語のテーブル名（既定 `"japanese_grade1"`）
+    ///     english: 英語（UEB）のテーブル名（既定 `"english_ueb_grade2"`）。`None` なら
+    ///         英語エンジンを持たず、英語行も日本語テーブルで点訳する
     #[new]
-    fn new() -> PyResult<Self> {
-        let inner = RustBrailleTranslator::from_embedded()
+    #[pyo3(signature = (*, japanese="japanese_grade1", english=Some("english_ueb_grade2")))]
+    fn new(japanese: &str, english: Option<&str>) -> PyResult<Self> {
+        let japanese = JapaneseTranslator::from_embedded_name(japanese)
+            .map_err(|e| PyValueError::new_err(e.to_string()))?;
+        let english = english
+            .map(EnglishTranslator::from_embedded_name)
+            .transpose()
+            .map_err(|e| PyValueError::new_err(e.to_string()))?;
+        Ok(Self {
+            inner: RustBrailleTranslator::new(japanese, english),
+        })
+    }
+
+    /// 原文（漢字かな交じり）の1行を点訳し、原文↔点字の対応も返す。
+    ///
+    /// `routing` が真なら、日本語文字を含まない行は予測を通さず英語（UEB）で点訳する
+    /// （英語エンジンを持たない変換器では日本語経路へ落ちる）。偽なら必ず予測してから
+    /// 日本語として点訳する。
+    #[pyo3(signature = (line, predictor, *, routing=true))]
+    fn translate_line(
+        &self,
+        line: &str,
+        predictor: &Predictor,
+        routing: bool,
+    ) -> PyResult<LineResult> {
+        if routing
+            && detect_language(line) == Language::English
+            && let Some(result) = self.inner.translate_english(line)
+        {
+            return Ok(LineResult::new(line, result, None));
+        }
+        let pred = predictor
+            .inner
+            .predict(line)
             .map_err(|e| PyRuntimeError::new_err(e.to_string()))?;
-        Ok(Self { inner })
+        let result = self
+            .inner
+            .translate_japanese(pred.kana_text())
+            .map_err(|e| PyRuntimeError::new_err(e.to_string()))?;
+        Ok(LineResult::new(line, result, Some(pred)))
     }
 
     /// 1行を言語判定して点字に変換する（日本語=かな / 英語=UEB）。
@@ -396,5 +523,6 @@ fn momors_py(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PredictionResult>()?;
     m.add_class::<BrailleTranslator>()?;
     m.add_class::<BrailleResult>()?;
+    m.add_class::<LineResult>()?;
     Ok(())
 }

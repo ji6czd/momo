@@ -1,6 +1,7 @@
 from .momors_py import (
     BrailleResult,
     BrailleTranslator,
+    LineResult,
     PredictionResult,
     Predictor,
 )
@@ -8,6 +9,7 @@ from .momors_py import (
 __all__ = [
     "BrailleResult",
     "BrailleTranslator",
+    "LineResult",
     "PredictionResult",
     "Predictor",
 ]

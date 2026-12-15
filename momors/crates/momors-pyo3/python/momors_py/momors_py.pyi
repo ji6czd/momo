@@ -117,11 +117,64 @@ class BrailleResult:
     def __repr__(self) -> str: ...
 
 
+class LineResult:
+    """1行の点訳結果（原文／読み／点字の3層とインデックス）。`BrailleTranslator.translate_line()` の戻り値。
+
+    インデックスはどれもコードポイント単位。英語行は予測を通さないので、読み層は原文と同一。
+    """
+
+    language: str
+    """点訳した経路（`"japanese"` / `"english"`）"""
+    source: str
+    """原文（漢字かな交じり）"""
+    reading: str
+    """読み（日本語=かな / 英語=原文）"""
+    braille: str
+    """点字文字列"""
+    reading_to_source: list[int]
+    """読み文字インデックス → 原文文字インデックス"""
+    source_to_reading: list[list[int]]
+    """原文文字インデックス → 読み文字インデックスのリスト"""
+    braille_to_source: list[int]
+    """点字セルインデックス → 原文文字インデックス"""
+    source_to_braille: list[list[int]]
+    """原文文字インデックス → 点字セルインデックスのリスト（昇順。点字を生まない文字は空）"""
+    has_prediction: bool
+    """日本語予測（かな）を通したか。英語行では偽"""
+
+    def __repr__(self) -> str: ...
+
+
 class BrailleTranslator:
     """点訳器。行の言語を判定して日本語（かな→点字）／英語（UEB）へ振り分ける。"""
 
-    def __init__(self) -> None:
-        """組み込みテーブルで変換器を作成する。"""
+    def __init__(
+        self,
+        *,
+        japanese: str = "japanese_grade1",
+        english: str | None = "english_ueb_grade2",
+    ) -> None:
+        """組み込みテーブルを名前で指定して変換器を作成する。
+
+        Args:
+            japanese: 日本語のテーブル名（既定 `"japanese_grade1"`）
+            english: 英語（UEB）のテーブル名（既定 `"english_ueb_grade2"`、
+                無縮約は `"english_ueb_grade1"`）。`None` なら英語エンジンを持たず、
+                英語行も日本語テーブルで点訳する
+
+        Raises:
+            ValueError: テーブル名が組み込みテーブルに無いとき
+        """
+        ...
+
+    def translate_line(
+        self, line: str, predictor: Predictor, *, routing: bool = True
+    ) -> LineResult:
+        """原文（漢字かな交じり）の1行を点訳し、原文↔点字の対応も返す。
+
+        `routing` が真なら、日本語文字を含まない行は予測を通さず英語（UEB）で点訳する。
+        偽なら必ず予測してから日本語として点訳する。
+        """
         ...
 
     def translate(self, text: str) -> BrailleResult:

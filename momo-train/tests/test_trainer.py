@@ -237,24 +237,19 @@ class TestCheckNonAsciiIdentity:
 class TestCheckJapaneseReading:
     WARN = "🚨 警告"
 
-    # 警告されるケース：日本語ユニットの読みに半角文字
-    def test_japanese_numeric_halfwidth_digit_warns(self, capsys):
-        _check_japanese_reading("三", "JAPANESE_NUMERIC", "3", 1)
+    # 警告されるケース：日本語ユニットの読みに半角の数字以外の文字（スペース・英字）
+    def test_halfwidth_alpha_warns(self, capsys):
+        _check_japanese_reading("東", "KANJI", "to", 1)
         assert self.WARN in capsys.readouterr().out
 
-    def test_kanji_halfwidth_digit_warns(self, capsys):
-        # 位取り文字単独（昇格せず KANJI 扱い）の半角数字読み
-        _check_japanese_reading("十", "KANJI", "10", 1)
+    def test_halfwidth_alpha_mixed_with_digit_warns(self, capsys):
+        # 数字は許容しても、英字が 1 文字でも混ざれば警告
+        _check_japanese_reading("三", "JAPANESE_NUMERIC", "3a", 1)
         assert self.WARN in capsys.readouterr().out
 
-    def test_partially_halfwidth_warns(self, capsys):
-        # 1文字でも半角が混ざれば警告
-        _check_japanese_reading("十", "JAPANESE_NUMERIC", "1０", 1)
-        assert self.WARN in capsys.readouterr().out
-
-    def test_halfwidth_with_split_marker_warns(self, capsys):
-        # +S を除去した上で判定する
-        _check_japanese_reading("三", "JAPANESE_NUMERIC", "3+S", 1)
+    def test_stray_space_with_split_marker_warns(self, capsys):
+        # +S を除去した上で判定する（+S の "S" 自体は警告の対象にしない）
+        _check_japanese_reading("尋", "KANJI", " ジン+S", 1)
         assert self.WARN in capsys.readouterr().out
 
     def test_stray_space_in_label_warns(self, capsys):
@@ -270,6 +265,19 @@ class TestCheckJapaneseReading:
     def test_katakana_reading_is_ok(self, capsys):
         _check_japanese_reading("三", "JAPANESE_NUMERIC", "ミッ", 1)
         _check_japanese_reading("東", "KANJI", "トウ", 1)
+        assert capsys.readouterr().out == ""
+
+    def test_halfwidth_digit_reading_is_ok(self, capsys):
+        # 漢数字を数字で読む注釈（"三"→"3"）は半角でも全角でもよい
+        _check_japanese_reading("三", "JAPANESE_NUMERIC", "3", 1)
+        # 位取り文字単独（昇格せず KANJI 扱い）の数字読み
+        _check_japanese_reading("十", "KANJI", "10", 1)
+        # 半角と全角が混ざってもよい
+        _check_japanese_reading("十", "JAPANESE_NUMERIC", "1０", 1)
+        assert capsys.readouterr().out == ""
+
+    def test_halfwidth_digit_with_split_marker_is_ok(self, capsys):
+        _check_japanese_reading("三", "JAPANESE_NUMERIC", "3+S", 1)
         assert capsys.readouterr().out == ""
 
     def test_fullwidth_digit_reading_is_ok(self, capsys):
@@ -306,9 +314,14 @@ class TestCheckJapaneseReading:
         assert capsys.readouterr().out == ""
 
     def test_process_line_integration(self, capsys):
-        # process_line_to_tsv 経由でも警告が出る
-        process_line_to_tsv("三個\t3/コ", 1)
+        # process_line_to_tsv 経由でも警告が出る（'/' 抜けで残った半角スペース）
+        process_line_to_tsv("尋ねる\t ジン/ネ/ル", 1)
         assert self.WARN in capsys.readouterr().out
+
+    def test_process_line_halfwidth_digit_is_ok(self, capsys):
+        # process_line_to_tsv 経由でも、漢数字の半角数字読みは警告しない
+        process_line_to_tsv("三個\t3/コ", 1)
+        assert self.WARN not in capsys.readouterr().out
 
 
 # ------------------------------------------------------------------ #

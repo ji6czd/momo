@@ -1,3 +1,4 @@
+use crate::braille_buf::BrailleBuf;
 use crate::foreign_quote::{find_spans, translate_span};
 use crate::table::{
     CLASS_DIGIT, CLASS_KANA, CLASS_LATIN, CLASS_LATIN_QUOTE, CLASS_NONE, PunctCell, is_letter_class,
@@ -135,7 +136,7 @@ impl JapaneseTranslator {
         let (chars, src_len) = crate::width::normalize(kana_text);
         let n = chars.len();
 
-        let mut braille = String::new();
+        let mut braille = BrailleBuf::default();
         let mut kana_to_braille: Vec<usize> = Vec::with_capacity(n);
 
         // フラグ状態
@@ -153,7 +154,7 @@ impl JapaneseTranslator {
         while i < n {
             if let Some(span) = quoted_spans.next_if(|span| span.start == i) {
                 self.push_transition_spaces(&mut braille, prev_class.as_deref(), CLASS_LATIN_QUOTE);
-                let base = braille.chars().count();
+                let base = braille.cells();
                 let quoted = translate_span(&chars[span.clone()], &self.table);
                 braille.push_str(&quoted.braille);
                 kana_to_braille.extend(quoted.positions.iter().map(|p| base + p));
@@ -183,7 +184,7 @@ impl JapaneseTranslator {
 
                     // クラス遷移スペース（⠰ より前に挿入する）
                     self.push_transition_spaces(&mut braille, prev_class.as_deref(), CLASS_LATIN);
-                    brl_pos = braille.chars().count();
+                    brl_pos = braille.cells();
 
                     // 外来語モード開始（初回のみ ⠰ を挿入）
                     if !in_foreign_word {
@@ -230,7 +231,7 @@ impl JapaneseTranslator {
 
                     // クラス遷移スペース（⠼ より前に挿入する）
                     self.push_transition_spaces(&mut braille, prev_class.as_deref(), CLASS_DIGIT);
-                    brl_pos = braille.chars().count();
+                    brl_pos = braille.cells();
 
                     // 数字モード開始（初回のみ ⠼ を挿入）
                     if !in_digit {
@@ -259,7 +260,7 @@ impl JapaneseTranslator {
                     };
                     let cur = Self::cell_class(entry);
                     self.push_transition_spaces(&mut braille, prev_class.as_deref(), &cur);
-                    brl_pos = braille.chars().count();
+                    brl_pos = braille.cells();
                     self.emit_punct(&mut braille, entry, c);
                     prev_class = Some(cur);
                 } else {
@@ -272,12 +273,12 @@ impl JapaneseTranslator {
                     let entry = self.table.punct_latin.get(&key);
                     if entry.is_some_and(Self::is_blank) {
                         // 原文の空白はそのまま書き、遷移の相手にしない（直前のクラスを残す）
-                        brl_pos = braille.chars().count();
+                        brl_pos = braille.cells();
                         self.emit_punct(&mut braille, entry, c);
                     } else {
                         let cur = Self::cell_class(entry);
                         self.push_transition_spaces(&mut braille, prev_class.as_deref(), &cur);
-                        brl_pos = braille.chars().count();
+                        brl_pos = braille.cells();
                         self.emit_punct(&mut braille, entry, c);
                         prev_class = Some(cur);
                     }
@@ -320,7 +321,7 @@ impl JapaneseTranslator {
                             CLASS_KANA,
                         );
                         self.push_explicit_exit(&mut braille, prev_class.as_deref());
-                        let brl_pos = braille.chars().count();
+                        let brl_pos = braille.cells();
                         braille.push_str(brl);
                         kana_to_braille.push(brl_pos); // 複合音 1 文字目
                         kana_to_braille.push(brl_pos); // 複合音 2 文字目（同じ点字位置）
@@ -335,23 +336,23 @@ impl JapaneseTranslator {
                 if let Some(brl) = self.table.kana_single.get(&key) {
                     self.push_transition_spaces(&mut braille, prev_class.as_deref(), CLASS_KANA);
                     self.push_explicit_exit(&mut braille, prev_class.as_deref());
-                    brl_pos = braille.chars().count();
+                    brl_pos = braille.cells();
                     braille.push_str(brl);
                     prev_class = Some(CLASS_KANA.to_string());
                 } else if let Some(cell) = self.table.punct_jp.get(&key) {
                     if Self::is_blank(cell) {
                         // 全角スペース: 原文の空白はそのまま書き、遷移の相手にしない
-                        brl_pos = braille.chars().count();
+                        brl_pos = braille.cells();
                         braille.push_str(&cell.braille);
                     } else {
                         let cur = Self::cell_class(Some(cell));
                         self.push_transition_spaces(&mut braille, prev_class.as_deref(), &cur);
-                        brl_pos = braille.chars().count();
+                        brl_pos = braille.cells();
                         braille.push_str(&cell.braille);
                         prev_class = Some(cur);
                     }
                 } else {
-                    brl_pos = braille.chars().count();
+                    brl_pos = braille.cells();
                     self.emit_unknown(&mut braille, c);
                     prev_class = Some(CLASS_NONE.to_string());
                 }
@@ -377,7 +378,7 @@ impl JapaneseTranslator {
         };
 
         Ok(JapaneseResult {
-            braille_text: braille,
+            braille_text: braille.into_string(),
             kana_to_braille,
         })
     }
@@ -392,7 +393,7 @@ impl JapaneseTranslator {
     /// 直前の出力がすでに点字スペースで終わっていれば、足りないぶんだけ足す。
     /// 原文の空白と記号のあきは足し合わせず、多いほうになる
     /// （「。 い」は 2、「、　い」は全角スペースの 2）。
-    fn push_transition_spaces(&self, braille: &mut String, prev: Option<&str>, cur: &str) {
+    fn push_transition_spaces(&self, braille: &mut BrailleBuf, prev: Option<&str>, cur: &str) {
         let Some(prev) = prev else { return };
         let spaces = self.table.transition_spaces(prev, cur);
         let trailing = braille
@@ -409,7 +410,7 @@ impl JapaneseTranslator {
     /// （Xセン、giftケン、○○ヤマ の ⠤）を挿入する。英語の書き方（外字符・外国語引用符）と
     /// 文字として扱う記号ごとに、表の `explicit_exit` で宣言する。
     /// [`Self::push_transition_spaces`] の後、かなを書く直前に呼ぶ。
-    fn push_explicit_exit(&self, braille: &mut String, prev: Option<&str>) {
+    fn push_explicit_exit(&self, braille: &mut BrailleBuf, prev: Option<&str>) {
         let exit = match prev {
             Some(CLASS_LATIN) => &self.table.flag_foreign_word.explicit_exit,
             Some(CLASS_LATIN_QUOTE) => &self.table.flag_foreign_quote.explicit_exit,
@@ -436,7 +437,7 @@ impl JapaneseTranslator {
 
     /// 句読点エントリを braille に追記する。エントリがなければ `fallback` 文字で `emit_unknown` する。
     /// 前後のスペースはここでは扱わない（呼び出し側の `push_transition_spaces` が担う）。
-    fn emit_punct(&self, braille: &mut String, entry: Option<&PunctCell>, fallback: char) {
+    fn emit_punct(&self, braille: &mut BrailleBuf, entry: Option<&PunctCell>, fallback: char) {
         if let Some(cell) = entry {
             braille.push_str(&cell.braille);
         } else {
@@ -445,7 +446,7 @@ impl JapaneseTranslator {
     }
 
     /// テーブル未定義文字を `unknown_char` ポリシーに従って出力する。
-    fn emit_unknown(&self, braille: &mut String, c: char) {
+    fn emit_unknown(&self, braille: &mut BrailleBuf, c: char) {
         match self.unknown_char {
             UnknownCharPolicy::Space => braille.push(BRAILLE_SPACE),
             UnknownCharPolicy::PassThrough => braille.push(c),

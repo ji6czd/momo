@@ -44,6 +44,7 @@
 //! ```
 
 pub mod backtranslator;
+mod braille_buf;
 pub mod english_translator;
 pub mod error;
 mod foreign_quote;

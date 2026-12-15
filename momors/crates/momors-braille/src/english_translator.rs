@@ -54,6 +54,7 @@
 //!   `TVOntario` は `⠠⠠⠞⠧⠕⠠⠄⠝⠞⠜⠊⠕`。出典は `O` を Ontario の頭文字と見て `⠠⠠⠞⠧⠠⠕…`）。
 //! - typeform 符（イタリック・太字・下線）、grade 1 語符・句符（`⠰⠰` / `⠰⠰⠰`）は未対応。
 
+use crate::braille_buf::BrailleBuf;
 use crate::table::{Contraction, FreeScope, Position, Table};
 use crate::{Error, Result, UnknownCharPolicy};
 use std::collections::{HashMap, HashSet};
@@ -264,7 +265,7 @@ impl EnglishTranslator {
     pub fn translate(&self, text: &str) -> EnglishResult {
         let chars: Vec<char> = text.chars().collect();
         let n = chars.len();
-        let mut braille = String::new();
+        let mut braille = BrailleBuf::default();
         let mut src_to_braille = vec![0usize; n];
 
         // 数値モード（§6）。数符で始まり、数字・小数点・桁区切り（`.` `,`）の間は続く。
@@ -308,14 +309,14 @@ impl EnglishTranslator {
                 numeric = true;
             } else if numeric && (c == '.' || c == ',') {
                 // 数値モードは小数点・桁区切りを跨いで続く（§6.2.1）。
-                src_to_braille[i] = braille.chars().count();
+                src_to_braille[i] = braille.cells();
                 if let Some(cell) = self.punctuation.get(&c) {
                     braille.push_str(cell);
                 }
                 i += 1;
             } else if c == ' ' || c == '\t' {
                 numeric = false;
-                src_to_braille[i] = braille.chars().count();
+                src_to_braille[i] = braille.cells();
                 braille.push(BRAILLE_SPACE);
                 i += 1;
             } else if let Some((open, close)) = self.quotes.get(&c) {
@@ -326,19 +327,19 @@ impl EnglishTranslator {
                         chars[i - 1],
                         ' ' | '\t' | '(' | '[' | '{' | '“' | '‘' | '-' | '–' | '—' | '/'
                     );
-                src_to_braille[i] = braille.chars().count();
+                src_to_braille[i] = braille.cells();
                 braille.push_str(if opening { open } else { close });
                 i += 1;
             } else if let Some(cell) = self.punctuation.get(&c) {
                 numeric = false;
-                src_to_braille[i] = braille.chars().count();
+                src_to_braille[i] = braille.cells();
                 braille.push_str(cell);
                 i += 1;
             } else {
                 numeric = false;
                 // テーブル未定義文字。ポリシーに従う（既定はスペース、
                 // PassThrough は原文の文字をそのまま出す＝スクリーンリーダー用途）。
-                src_to_braille[i] = braille.chars().count();
+                src_to_braille[i] = braille.cells();
                 match self.unknown_char {
                     UnknownCharPolicy::PassThrough => braille.push(c),
                     UnknownCharPolicy::Space => braille.push(BRAILLE_SPACE),
@@ -352,7 +353,7 @@ impl EnglishTranslator {
         }
 
         EnglishResult {
-            braille_text: braille,
+            braille_text: braille.into_string(),
             src_to_braille,
         }
     }
@@ -486,7 +487,7 @@ impl EnglishTranslator {
         start: usize,
         end: usize,
         mode: Modes,
-        braille: &mut String,
+        braille: &mut BrailleBuf,
         src_to_braille: &mut [usize],
     ) {
         let Modes {
@@ -518,7 +519,7 @@ impl EnglishTranslator {
         }
 
         // 語頭の指示符。語頭の文字にこの位置を帰属させる。
-        let word_head_pos = braille.chars().count();
+        let word_head_pos = braille.cells();
         if grade1_word_needed {
             braille.push_str(&self.grade1_word);
         } else if hazard.is_some()
@@ -564,7 +565,7 @@ impl EnglishTranslator {
                 braille.push_str(&self.grade1);
             }
             braille.push_str(&caps_cells);
-            let cell_pos = braille.chars().count();
+            let cell_pos = braille.cells();
             braille.push_str(cell);
             for k in i..i + len {
                 // 語頭の文字だけは語頭の指示符ごと（word_head_pos）、それ以外はセル位置を指す。
@@ -1137,17 +1138,17 @@ impl EnglishTranslator {
         &self,
         chars: &[char],
         start: usize,
-        braille: &mut String,
+        braille: &mut BrailleBuf,
         src_to_braille: &mut [usize],
     ) -> usize {
-        let head_pos = braille.chars().count();
+        let head_pos = braille.cells();
         braille.push_str(&self.number);
         let n = chars.len();
         let mut i = start;
         while i < n {
             let c = chars[i];
             if c.is_ascii_digit() {
-                let pos = braille.chars().count();
+                let pos = braille.cells();
                 if let Some(cell) = self.digits.get(&c) {
                     braille.push_str(cell);
                 }
@@ -1155,7 +1156,7 @@ impl EnglishTranslator {
                 i += 1;
             } else if (c == '.' || c == ',') && i + 1 < n && chars[i + 1].is_ascii_digit() {
                 // 数字に挟まれた小数点・桁区切りは数モードを続ける。
-                let pos = braille.chars().count();
+                let pos = braille.cells();
                 if let Some(cell) = self.punctuation.get(&c) {
                     braille.push_str(cell);
                 }

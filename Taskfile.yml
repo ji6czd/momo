@@ -566,6 +566,18 @@ tasks:
       - mkdir -p "{{.OUT}}"
       - cp momors/crates/momors-pyo3/dist/*.whl "{{.OUT}}/"
 
+  dist:nvda:
+    desc: Build the NVDA add-on and copy it to dist/
+    vars:
+      OUT: "{{.ROOT_DIR}}/dist"
+      # build_addon.py は momors-pyo3 の版でファイル名を付ける
+      VERSION:
+        sh: grep '^version' momors/crates/momors-pyo3/pyproject.toml | head -1 | sed 's/version = "\(.*\)"/\1/'
+    deps: [nvda]
+    cmds:
+      - mkdir -p "{{.OUT}}"
+      - cp "nvda/dist/momoBraille-{{.VERSION}}.nvda-addon" "{{.OUT}}/"
+
   dist:python:
     desc: Build Python wheel and copy to dist/
     vars:

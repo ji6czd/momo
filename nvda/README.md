@@ -34,6 +34,7 @@ NVDA には点訳エンジンを差し替える公開 API が無い。出力の�
 ```bash
 task nvda        # BERT なしの momors_py を作り、nvda/dist/momoBraille-<版>.nvda-addon を作る
 task nvda:test   # 組み立てたもの（nvda/build/addon）を試す
+task dist:nvda   # 組み立てて dist/ に写す（リリースの CI は windows ジョブでこれと nvda:test を回し、ドラフトリリースに添付する）
 uv run --no-project -p 3.13 python -X utf8 nvda/bench_engine.py dataset/sample_sentences.tsv
 ```
 

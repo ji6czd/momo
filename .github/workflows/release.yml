@@ -159,6 +159,14 @@ jobs:
       - name: Build Python (pyo3) wheel
         run: task dist:pyo3
 
+      # NVDA は 2026.1 から Windows x64 だけなので、アドオンはここで作る。
+      # 同梱の momors_py は BERT なしで作り直す(dist:pyo3 の wheel とは別物)。
+      - name: Build NVDA add-on
+        run: task dist:nvda
+
+      - name: Test NVDA add-on
+        run: task nvda:test
+
       - name: Build Windows C++ SDK
         run: task sdk:zip:cpp
 
@@ -177,6 +185,7 @@ jobs:
             dist/*.vsix
             dist/*.whl
             dist/*.zip
+            dist/*.nvda-addon
 
   # macOS用のビルド。pyo3と C++ SDK も作る。
   macos:
@@ -402,6 +411,7 @@ jobs:
             dist/*.vsix
             dist/*.whl
             dist/*.zip
+            dist/*.nvda-addon
 
   # PyPI公開はrelease/*タグの時だけ行う(test/*での動作確認時に誤って
   # 本番PyPIへ公開してしまうのを避けるため)。PyPI側で事前にこの

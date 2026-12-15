@@ -341,6 +341,30 @@ jobs:
             needs.linux.result == 'success')) }}
     runs-on: ubuntu-latest
     steps:
+      # リリースノート(docs/release-notes/<版>.md)を読むため。checkout は作業場所を
+      # 片付けるので、artifact を取り込む前に行う。
+      - uses: actions/checkout@v7
+        if: startsWith(github.ref, 'refs/tags/')
+        with:
+          sparse-checkout: docs/release-notes
+
+      # release/x.y.z も test/x.y.z[-suffix] も、x.y.z のノートを本文にする。
+      # ノートが無ければ本文なしで作る(ドラフトなので、公開前に気づける)。
+      - name: Find release notes
+        id: notes
+        if: startsWith(github.ref, 'refs/tags/')
+        shell: bash
+        run: |
+          version="${GITHUB_REF_NAME#*/}"
+          version="${version%%-*}"
+          path="docs/release-notes/${version}.md"
+          if [[ -f "$path" ]]; then
+            echo "path=$path" >> "$GITHUB_OUTPUT"
+            echo "Release notes: $path"
+          else
+            echo "::warning::Release notes $path not found; the draft release is created without a body"
+          fi
+
       # github-token が空なら、この実行の artifact を取る(download-artifact の仕様)。
       - name: download windows artifacts
         uses: actions/download-artifact@v4
@@ -372,6 +396,7 @@ jobs:
         with:
           tag_name: ${{ github.ref_name }}
           draft: true
+          body_path: ${{ steps.notes.outputs.path }}
           files: |
             dist/*.msi
             dist/*.vsix

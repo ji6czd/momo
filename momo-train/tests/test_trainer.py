@@ -4,6 +4,7 @@ trainer.py の単体テスト
   - process_line_to_tsv()
   - KUTOUTEN 定数
   - train() の read_c / read_tol（読みモデルの C と tol）と far_context（遠い文脈の選び方）
+  - train() の boundary_bin_sample（境界モデルの区切りに使う行数）
 """
 import io
 import json
@@ -462,7 +463,7 @@ class TestKutouten:
 
 
 # ------------------------------------------------------------------ #
-# train(read_c=..., read_tol=..., far_context=...)
+# train(read_c=..., read_tol=..., far_context=..., boundary_bin_sample=...)
 # ------------------------------------------------------------------ #
 _TINY_RAW = (
     "東京へ行く。\tトー/キョー/エ/ /イ/ク/。",
@@ -527,6 +528,27 @@ class TestTrainReadTol:
         with pytest.raises(ValueError, match="read_tol"):
             train(
                 tsvdata=str(tmp_path / "none.tsv"), model_file=None, read_tol=read_tol
+            )
+
+
+class TestTrainBoundaryBinSample:
+    def test_all_rows_when_omitted(self, tmp_path):
+        info, _ = _train_tiny(tmp_path, 4)
+        lines = (tmp_path / "basic_data.tsv").read_text(encoding="utf-8").splitlines()
+        n_rows = sum(1 for ln in lines if ln.strip() and not ln.startswith("#"))
+        assert info["boundary_bin_sample"] == n_rows
+
+    def test_given_value_is_recorded(self, tmp_path):
+        info, _ = _train_tiny(tmp_path, 4, boundary_bin_sample=10)
+        assert info["boundary_bin_sample"] == 10
+
+    @pytest.mark.parametrize("bin_sample", [0, -1])
+    def test_non_positive_raises(self, tmp_path, bin_sample):
+        with pytest.raises(ValueError, match="boundary_bin_sample"):
+            train(
+                tsvdata=str(tmp_path / "none.tsv"),
+                model_file=None,
+                boundary_bin_sample=bin_sample,
             )
 
 

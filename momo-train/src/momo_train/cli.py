@@ -114,6 +114,15 @@ def main():
         "（葉31は分岐30個ぶんなので、window=4は列数に対して余裕があり、window=7は"
         "既に列数を下回っている）",
     )
+    trainer_parser.add_argument(
+        "--boundary-bin-sample",
+        dest="boundary_bin_sample",
+        type=int,
+        default=None,
+        help="境界モデル(gbdt)のカテゴリの区切りを作るのに使う行数。省略時は全行"
+        "（LightGBM 既定の 20 万行の抜き取りは、乱数の種や行数で区切りが変わって"
+        "境界の出力が揺れる）。比較用",
+    )
     args = parser.parse_args()
     if args.command is None:
         parser.print_help()
@@ -149,6 +158,7 @@ def main():
             boundary_algo=args.boundary_algo,
             boundary_n_estimators=args.boundary_n_estimators,
             boundary_num_leaves=args.boundary_num_leaves,
+            boundary_bin_sample=args.boundary_bin_sample,
         )
 
 

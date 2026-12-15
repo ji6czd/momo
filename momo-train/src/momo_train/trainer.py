@@ -616,6 +616,7 @@ def train(
     boundary_algo: str = "gbdt",
     boundary_n_estimators: int = 300,
     boundary_num_leaves: int = 31,
+    boundary_bin_sample: int | None = None,
 ) -> None:
     """
     TSVから読みモデルと境界モデルを学習し、1つのZIPにまとめる。
@@ -649,6 +650,14 @@ def train(
         0 にするので、その重みはちょうど 0 になり書き出しで語彙から落ちる。
         境界モデルは従来どおり全部の特徴量で学習する（Rust の特徴量の計算と揃える）。
 
+    境界モデル（gbdt）の区切り:
+        LightGBM はカテゴリの区切り（ビン）を学習データの一部の行から作る（ライブラリ既定は
+        20 万行の抜き取り）。抜き取りは乱数の種と行数で変わるので、データを足しただけで区切りが
+        変わり、境界の出力が広く揺れる。boundary_bin_sample を省略すると全行から作る
+        （2026-12-15 に既定にした。dev の境界誤りは small 298→273、large 207→197 に減り、
+        速さと大きさはほぼ変わらない）。行数を渡すとその行数の抜き取りにする（比較用）。
+        使った行数は version_info.json の boundary_bin_sample に残す。
+
     人名特徴量:
         name_dict に人名辞書のパスを指定すると（None のときは tsvdata と同じ
         ディレクトリの person_name_dic.tsv を自動検出）、推論時と同一の辞書マッチで
@@ -664,6 +673,10 @@ def train(
         raise ValueError(f"read_c は正の数でなければなりません: {read_c!r}")
     if read_tol is not None and read_tol <= 0:
         raise ValueError(f"read_tol は正の数でなければなりません: {read_tol!r}")
+    if boundary_bin_sample is not None and boundary_bin_sample <= 0:
+        raise ValueError(
+            f"boundary_bin_sample は正の数でなければなりません: {boundary_bin_sample!r}"
+        )
     if far_context not in FAR_CONTEXT_MODES:
         raise ValueError(
             f"far_context は {FAR_CONTEXT_MODES} のいずれかでなければなりません: "
@@ -832,6 +845,7 @@ def train(
     vect_boundary = None
     boundary_cat_names = None
     boundary_cat_vocabs = None
+    bin_sample = None
 
     # 境界モデルには read_p* を入れない（読みモデル限定。GBDT は特徴量の組み合わせを
     # 木で覚えるため、推論時の誤読み伝播の影響が線形モデルより出やすい）。
@@ -868,13 +882,20 @@ def train(
         )
         print(f"   カテゴリカル列数: {len(boundary_cat_names)}")
 
+        # 区切り（ビン）は既定で全行から作る（抜き取りだと種や行数で区切りが変わって揺れる）
+        bin_sample = (
+            boundary_bin_sample
+            if boundary_bin_sample is not None
+            else X_boundary_cat.shape[0]
+        )
         print(
             f"🏋️  [境界モデル] 学習中 (LGBMClassifier, n_estimators={boundary_n_estimators}, "
-            f"num_leaves={boundary_num_leaves})..."
+            f"num_leaves={boundary_num_leaves}, 区切りに使う行数={bin_sample})..."
         )
         model_boundary = LGBMClassifier(
             n_estimators=boundary_n_estimators,
             num_leaves=boundary_num_leaves,
+            bin_construct_sample_cnt=bin_sample,
             random_state=42,
             verbose=-1,
         )
@@ -929,6 +950,8 @@ def train(
         version_info["read_c"] = svc_params["C"]
         version_info["read_tol"] = svc_params["tol"]
     version_info["far_context"] = far_context
+    if bin_sample is not None:
+        version_info["boundary_bin_sample"] = bin_sample
     bundle_buf = io.BytesIO()
     joblib.dump(bundle, bundle_buf, compress=0)
     with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as zf:

@@ -21,6 +21,10 @@ tasks:
   #   large  basic_data_7.mbm          w7（遠い文脈は漢字だけ）
   #   medium basic_data_7_compact.mbm  同じ w7 の読みの重みを 0.03 で枝刈りした小さい版（学習はしない）
   #   small  basic_data_4.mbm          w4（組み込み向け・速さ重視）
+  # 境界モデル（GBDT）の区切りは、trainer の既定で全行から作る（2026-12-15。抜き取りだと
+  # 乱数の種や行数で区切りが変わり、データを足しただけで境界の出力が揺れる）。
+  # small の境界モデルは速さを優先して木 100 本・葉 23 のまま（2026-12-15 に決定。
+  # 150 本・葉 31 にすると dev の境界誤りは 273→237 に減るが、推論が 44% 遅くなる）。
   train:
     desc: Train the model (Python)
     deps: [createdata]

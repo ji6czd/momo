@@ -436,6 +436,22 @@ tasks:
     cmds:
       - uv build
 
+  nvda:
+    desc: Build the NVDA add-on (nvda/dist/momoBraille-<version>.nvda-addon) with momors_py built without BERT
+    deps: [pyo3:sync, rust:gen_tables]
+    vars:
+      WHEEL_DIR: "{{.ROOT_DIR}}/nvda/build/wheel"
+    cmds:
+      - rm -rf "{{.WHEEL_DIR}}"
+      # 点字ディスプレイは打鍵のたびに行を点訳し直すので LR だけ（BERT と ONNX Runtime は入れない）
+      - cd momors/crates/momors-pyo3 && uvx maturin build --release --no-default-features -o "{{.WHEEL_DIR}}"
+      - uv run --no-project -p 3.13 python nvda/build_addon.py "{{.WHEEL_DIR}}"
+
+  nvda:test:
+    desc: Test the NVDA add-on engine against the staged build (run `task nvda` first)
+    cmds:
+      - uv run --no-project -p 3.13 --with pytest pytest nvda/tests -q
+
   gui:
     desc: Build .NET GUI (release)
     deps: [rust]

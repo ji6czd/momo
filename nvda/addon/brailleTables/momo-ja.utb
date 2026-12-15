@@ -1,0 +1,13 @@
+# momo-ja.utb: NVDA アドオン momoBraille のための名目上の表
+#
+# 実際の点訳は momo（momors_py）が行う。NVDA はこの表が選ばれると liblouis で
+# 表の情報（言語）を読むので、liblouis が読める正しい表として置いている。
+# 中身は Unicode 点字をそのまま通す unicode-braille.utb だけで、momo の点訳には使わない。
+#
+#-index-name: Japanese, momo
+#-display-name: Japanese (momo)
+#+language: ja
+#+type: literary
+#+dots: 6
+
+include unicode-braille.utb

@@ -20,3 +20,8 @@ momors/crates/momors-esp32/sdkconfig.old
 .Claude/
 .tokens/
 dist
+
+# NVDA アドオンの組み立て結果
+nvda/build/
+nvda/dist/
+nvda/**/__pycache__/

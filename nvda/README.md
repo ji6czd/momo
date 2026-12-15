@@ -1,0 +1,53 @@
+# momoBraille（NVDA アドオン）
+
+NVDA の点字ディスプレイへの出力を momo で点訳するアドオン。漢字かな交じり文の読みとマスあけを momo（momors_py）で推定し、日本語の点字にする。
+
+- 対象: NVDA 2026.1 以降（64 ビット・Python 3.13）。本家・日本語版のどちらでも動く。
+- 点字設定の出力テーブルで「日本語（momo）」を選んだときだけ momo で点訳する。ほかの表では NVDA の点訳のまま。
+
+## しくみ
+
+NVDA には点訳エンジンを差し替える公開 API が無い。出力の点訳はすべて `louisHelper.translate` を通る（`braille` の `Region.update` から呼ばれる）ので、グローバルプラグインがこの関数を包み、表が `momo-ja.utb` のときだけ momo の結果を同じ形（セル・点字→原文・原文→点字・カーソル位置）で返す。
+
+- `momo-ja.utb` は名目上の liblouis の表。NVDA は表を選ぶと liblouis で表の情報（言語）を読むので、読める正しい表として置いている（中身は `unicode-braille.utb` を読み込むだけ）。
+- 原文↔点字の位置は momors_py の `BrailleTranslator.translate_line` が Rust で組み立てる（FFI と同じ規則）。ルーティングキーと選択範囲の表示はこれで動く。
+- 日本語を含まない行は UEB 1級（縮約なし）で点訳する。数字だけの行（`12:30` など）も英語の扱いになる。
+- 1 行の結果は 256 行ぶん覚えておく（カーソルを動かすたびに同じ行が点訳し直されるため）。
+- momo が点訳できなかった行は、NVDA の言語の既定の表で点訳し、ログに 1 回だけ記録する。
+
+## ファイル
+
+| パス | 中身 |
+|---|---|
+| `addon/manifest.ini` | アドオンの情報と出力テーブル「日本語（momo）」の登録。版は組み立て時に momors-pyo3 の版で書き換える |
+| `addon/brailleTables/momo-ja.utb` | 名目上の liblouis の表 |
+| `addon/globalPlugins/momoBraille/__init__.py` | `louisHelper.translate` のフック・設定パネル「momo 点訳」・設定値 |
+| `addon/globalPlugins/momoBraille/engine.py` | NVDA に依存しない点訳（テストはこれを直接試す） |
+| `build_addon.py` | wheel から momors_py を取り出して `build/addon/` を組み、`dist/*.nvda-addon` に固める |
+| `bench_engine.py` | 読み込み時間と点訳の速さを測る（診断用） |
+| `bench_long_line.py` | 長い 1 行を momo と NVDA の liblouis（漢点字・UEB 2級）で点訳する時間を比べる（診断用） |
+| `snapshot_braille.py` | momors_py の点訳結果を書き出す。速さだけを直したとき、前後で結果が同じか比べる（診断用） |
+| `tests/` | 組み立て済みの engine と momors_py を試す pytest |
+
+## 組み立てとテスト
+
+```bash
+task nvda        # BERT なしの momors_py を作り、nvda/dist/momoBraille-<版>.nvda-addon を作る
+task nvda:test   # 組み立てたもの（nvda/build/addon）を試す
+uv run --no-project -p 3.13 python -X utf8 nvda/bench_engine.py dataset/sample_sentences.tsv
+```
+
+## 設定（NVDA の設定の「momo 点訳」）
+
+- 読みのモデル: 標準（large）／中（medium）／小（small）。同梱モデルから選ぶ。
+- カスタム辞書: momo のカスタム辞書（TSV）のパス。空欄なら使わない。
+
+保存するときに読み込んでみて、失敗したら知らせて保存しない。
+
+## 今回やっていないこと
+
+- BERT 読みモード（打鍵のたびに行を点訳し直すので、速さを優先して LR だけにした）。
+- 点字の入力（逆変換）。入力テーブルは別に選ぶ。
+- カーソル位置のコンピューター点字（`expandAtCursor`）と書式（`typeform`）。
+- 点字の表に無い文字（絵文字など）は momo の既定どおり空白のマスになる。
+- 長い行・段落の上限。NVDA は読みの単位（行か、「段落単位で読む」なら段落）をまるごと点訳させ、本家に長さの上限は無い（ブラウズモードの行だけ 1 行の最大文字数＝既定 100 字で切られる。日本語版の kuraji は 65,536 字で断って liblouis に回す）。momo は large で 8,000 字が約 150 ms、65,536 字が約 1.1 秒（読みの推定がほとんど。liblouis の漢点字は 27 ms）で、折り返しのないエディットで長い行を編集すると、打鍵のたびにこの時間がかかる（2026-12-15 測定、`bench_long_line.py`）。

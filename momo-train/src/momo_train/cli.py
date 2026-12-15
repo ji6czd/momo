@@ -57,6 +57,14 @@ def main():
         "省略時は窓ごとの既定（window=7/5 は 1.0、window=4 は 0.1）。--sgd とは併用できない",
     )
     trainer_parser.add_argument(
+        "--read-tol",
+        dest="read_tol",
+        type=float,
+        default=None,
+        help="読みモデル(LinearSVC)の収束の判定 tol（小さいほど最適解に近づくが学習が長くなる）。"
+        "省略時は 1e-4（どの窓も同じ）。--sgd とは併用できない",
+    )
+    trainer_parser.add_argument(
         "--far-context",
         dest="far_context",
         default="all",
@@ -113,6 +121,8 @@ def main():
 
     if args.command == "train" and args.sgd and args.read_c is not None:
         parser.error("--read-c は LinearSVC 用のため --sgd とは併用できません")
+    if args.command == "train" and args.sgd and args.read_tol is not None:
+        parser.error("--read-tol は LinearSVC 用のため --sgd とは併用できません")
     if args.command == "train" and args.far_context != "all" and args.window != 7:
         parser.error("--far-context は --window 7 のときだけ使えます")
 
@@ -133,6 +143,7 @@ def main():
             use_svc=not args.sgd,
             n_jobs=args.jobs,
             read_c=args.read_c,
+            read_tol=args.read_tol,
             far_context=args.far_context,
             name_dict=args.name_dict,
             boundary_algo=args.boundary_algo,

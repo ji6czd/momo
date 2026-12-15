@@ -610,6 +610,7 @@ def train(
     use_svc: bool = True,
     n_jobs: int = 4,
     read_c: float | None = None,
+    read_tol: float | None = None,
     far_context: str = "all",
     name_dict: str | None = None,
     boundary_algo: str = "gbdt",
@@ -638,7 +639,8 @@ def train(
     読みモデルの C:
         read_c を渡すと LinearSVC の C だけを差し替える（省略時は窓ごとの既定:
         window=7/5 は 1.0、window=4 は 0.1）。使った C は version_info.json の
-        read_c に残す。
+        read_c に残す。read_tol も同じく LinearSVC の収束の判定（tol）だけを差し替える
+        （省略時はどの窓も 1e-4）。使った値は read_tol に残す。
 
     読みモデルの遠い文脈:
         far_context="kanji"（window=7 だけ）にすると、3 字先・3 字前の特徴量のうち
@@ -660,6 +662,8 @@ def train(
     """
     if read_c is not None and read_c <= 0:
         raise ValueError(f"read_c は正の数でなければなりません: {read_c!r}")
+    if read_tol is not None and read_tol <= 0:
+        raise ValueError(f"read_tol は正の数でなければなりません: {read_tol!r}")
     if far_context not in FAR_CONTEXT_MODES:
         raise ValueError(
             f"far_context は {FAR_CONTEXT_MODES} のいずれかでなければなりません: "
@@ -760,14 +764,20 @@ def train(
     svc_params = {
         7: dict(C=1.0, max_iter=2000, tol=1e-4, verbose=0),
         5: dict(C=1.0, max_iter=2000, tol=1e-4, verbose=0),
-        4: dict(C=0.1, max_iter=2000, tol=1e-2, verbose=0),
+        # tol は w5/w7 と同じ 1e-4（2026-12-15 に 1e-2 から変更。1e-2 は収束が緩く、
+        # 注釈を数行直しただけでほかの学習文 120 行の読みが揺れた。1e-4 では 4 行）
+        4: dict(C=0.1, max_iter=2000, tol=1e-4, verbose=0),
     }[window]
-    # read_c を渡せば C だけ差し替える（tol などは窓ごとの既定のまま）
+    # read_c / read_tol を渡せば C / tol だけ差し替える（ほかは窓ごとの既定のまま）
     if read_c is not None:
         svc_params = {**svc_params, "C": read_c}
+    if read_tol is not None:
+        svc_params = {**svc_params, "tol": read_tol}
 
     algo_name = (
-        f"LinearSVC C={svc_params['C']:g}" if use_svc else "SGDClassifier loss=hinge"
+        f"LinearSVC C={svc_params['C']:g} tol={svc_params['tol']:g}"
+        if use_svc
+        else "SGDClassifier loss=hinge"
     )
     # クラスごとに「当該クラス vs その他」を並列で学習（One-vs-Rest）。
     # 密 coef_ (n_classes×n_features) を一括確保せずメモリを抑える。
@@ -917,6 +927,7 @@ def train(
     }
     if use_svc:
         version_info["read_c"] = svc_params["C"]
+        version_info["read_tol"] = svc_params["tol"]
     version_info["far_context"] = far_context
     bundle_buf = io.BytesIO()
     joblib.dump(bundle, bundle_buf, compress=0)

@@ -3,7 +3,7 @@ trainer.py の単体テスト
   - is_suspicious()
   - process_line_to_tsv()
   - KUTOUTEN 定数
-  - train() の read_c（読みモデルの C）と far_context（遠い文脈の選び方）
+  - train() の read_c / read_tol（読みモデルの C と tol）と far_context（遠い文脈の選び方）
 """
 import io
 import json
@@ -462,7 +462,7 @@ class TestKutouten:
 
 
 # ------------------------------------------------------------------ #
-# train(read_c=..., far_context=...)
+# train(read_c=..., read_tol=..., far_context=...)
 # ------------------------------------------------------------------ #
 _TINY_RAW = (
     "東京へ行く。\tトー/キョー/エ/ /イ/ク/。",
@@ -508,6 +508,26 @@ class TestTrainReadC:
     def test_non_positive_read_c_raises(self, tmp_path, read_c):
         with pytest.raises(ValueError, match="read_c"):
             train(tsvdata=str(tmp_path / "none.tsv"), model_file=None, read_c=read_c)
+
+
+class TestTrainReadTol:
+    def test_read_tol_is_recorded(self, tmp_path):
+        info, _ = _train_tiny(tmp_path, 4, read_tol=1e-3)
+        assert info["read_tol"] == 1e-3
+        # C は窓の既定のまま
+        assert info["read_c"] == 0.1
+
+    @pytest.mark.parametrize("window, tol", [(4, 1e-4), (5, 1e-4), (7, 1e-4)])
+    def test_window_default_when_omitted(self, tmp_path, window, tol):
+        info, _ = _train_tiny(tmp_path, window)
+        assert info["read_tol"] == tol
+
+    @pytest.mark.parametrize("read_tol", [0.0, -1e-3])
+    def test_non_positive_read_tol_raises(self, tmp_path, read_tol):
+        with pytest.raises(ValueError, match="read_tol"):
+            train(
+                tsvdata=str(tmp_path / "none.tsv"), model_file=None, read_tol=read_tol
+            )
 
 
 class TestTrainFarContext:

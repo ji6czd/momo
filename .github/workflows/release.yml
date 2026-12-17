@@ -63,6 +63,9 @@ jobs:
 
       - name: Set up Task
         uses: arduino/setup-task@v3.0.0
+        # トークンなしだと GitHub API の匿名の上限(IP ごと)に当たって落ちることがある
+        with:
+          repo-token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Train model
         shell: bash
@@ -88,6 +91,12 @@ jobs:
       # 出力(例: 📊)がエンコードできず落ちるため、Python を UTF-8 モードで動かす。
       PYTHONUTF8: "1"
     steps:
+      # リポジトリは LF のまま取り出す。ランナーの Git が CRLF に変えると、
+      # version:check が grep で読む版に \r が付いて一致しなくなる
+      # (2026-12-17、git 2.56.1.windows.2 のランナーで起きた)。
+      - name: Keep LF line endings
+        run: git config --global core.autocrlf false
+
       - uses: actions/checkout@v7
 
       - name: Download trained model
@@ -123,6 +132,9 @@ jobs:
 
       - name: Set up Task
         uses: arduino/setup-task@v3.0.0
+        # トークンなしだと GitHub API の匿名の上限(IP ごと)に当たって落ちることがある
+        with:
+          repo-token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Set up wasm-pack
         uses: jetli/wasm-pack-action@v0.4.0
@@ -212,6 +224,9 @@ jobs:
 
       - name: Set up Task
         uses: arduino/setup-task@v3.0.0
+        # トークンなしだと GitHub API の匿名の上限(IP ごと)に当たって落ちることがある
+        with:
+          repo-token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Verify version consistency across components
         run: task version:check
@@ -260,6 +275,9 @@ jobs:
 
       - name: Set up Task
         uses: arduino/setup-task@v3.0.0
+        # トークンなしだと GitHub API の匿名の上限(IP ごと)に当たって落ちることがある
+        with:
+          repo-token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Sync trained model into momors-pyo3
         run: task pyo3:sync

@@ -28,11 +28,20 @@ def engine() -> MomoEngine:
     return MomoEngine(momors_py, "large")
 
 
+both_modes = pytest.mark.parametrize(
+    "noConversion", [False, True], ids=["grade1", "noConversion"]
+)
+
+
+@both_modes
 @pytest.mark.parametrize("text", SAMPLES)
-def test_shape_matches_louis_helper(engine: MomoEngine, text: str):
-    cells, brailleToRaw, rawToBraille, cursor = engine.translate(text, None)
+def test_shape_matches_louis_helper(engine: MomoEngine, text: str, noConversion: bool):
+    cells, brailleToRaw, rawToBraille, cursor = engine.translate(
+        text, None, noConversion
+    )
     assert cells, "点字が空"
-    assert all(0 <= c < 0x40 for c in cells), "6点のセル"
+    limit = 0x100 if noConversion else 0x40
+    assert all(0 <= c < limit for c in cells), "無変換は8点、ふだんは6点のセル"
     assert len(brailleToRaw) == len(cells)
     assert len(rawToBraille) == len(text)
     assert all(0 <= p < len(text) for p in brailleToRaw)
@@ -42,22 +51,24 @@ def test_shape_matches_louis_helper(engine: MomoEngine, text: str):
     assert cursor is None
 
 
+@both_modes
 @pytest.mark.parametrize("text", SAMPLES)
-def test_round_trip_positions(engine: MomoEngine, text: str):
+def test_round_trip_positions(engine: MomoEngine, text: str, noConversion: bool):
     """原文の文字の先頭セルは、その文字（か、点字を生まない文字ならその後ろの文字）に戻る。"""
-    _, brailleToRaw, rawToBraille, _ = engine.translate(text)
+    _, brailleToRaw, rawToBraille, _ = engine.translate(text, None, noConversion)
     for i, cell in enumerate(rawToBraille):
         if cell < len(brailleToRaw):
             assert brailleToRaw[cell] >= i
 
 
+@both_modes
 @pytest.mark.parametrize("text", SAMPLES)
-def test_cursor(engine: MomoEngine, text: str):
-    cells, _, rawToBraille, _ = engine.translate(text)
+def test_cursor(engine: MomoEngine, text: str, noConversion: bool):
+    cells, _, rawToBraille, _ = engine.translate(text, None, noConversion)
     for pos in range(len(text)):
-        assert engine.translate(text, pos)[3] == rawToBraille[pos]
+        assert engine.translate(text, pos, noConversion)[3] == rawToBraille[pos]
     # 行末より後ろは点字の終わり
-    assert engine.translate(text, len(text))[3] == len(cells)
+    assert engine.translate(text, len(text), noConversion)[3] == len(cells)
 
 
 def test_japanese(engine: MomoEngine):
@@ -71,10 +82,47 @@ def test_english_line_is_ueb_grade1(engine: MomoEngine):
     assert braille(engine.translate("OK")[0]) == "⠠⠠⠕⠅"
 
 
-def test_trailing_space_is_kept(engine: MomoEngine):
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        # 日本語だけの行は 1級と同じ
+        ("吾輩は猫である", "⠄⠐⠡⠥⠃⠄⠀⠏⠪⠐⠟⠀⠁⠙"),
+        # 外字符・大文字符・数符を書かず、大文字は点 7 で表す
+        ("NHKラジオを聞く", "⡝⡓⡅⠀⠑⠐⠳⠊⠔⠀⠣⠩"),
+        ("3人で21日に行く", "⠒⠇⠴⠐⠟⠀⠆⠂⠇⠗⠇⠀⠃⠩"),
+        # 日本語を含まない行も UEB にしない
+        ("OK", "⡕⡅"),
+        ("12:30", "⠂⠆⠱⠒⠴"),
+        ("foo@example.com", "⠋⠕⠕⡈⠑⠭⠁⠍⠏⠇⠑⠨⠉⠕⠍"),
+    ],
+)
+def test_no_conversion(engine: MomoEngine, text: str, expected: str):
+    assert braille(engine.translate(text, noConversion=True)[0]) == expected
+
+
+@pytest.mark.parametrize(
+    "text", ["https://example.com/a_b?x=1&y=[2]", "C:\\Users\\foo bar", "a  b "]
+)
+def test_no_conversion_is_one_cell_per_char(engine: MomoEngine, text: str):
+    """日本語を含まない行は、空白も含めて 1 文字が 1 マス。"""
+    identity = list(range(len(text)))
+    cells, brailleToRaw, rawToBraille, _ = engine.translate(text, noConversion=True)
+    assert len(cells) == len(text)
+    assert brailleToRaw == rawToBraille == identity
+
+
+def test_modes_are_cached_separately(engine: MomoEngine):
+    """同じ行を 1級と無変換で交互に点訳しても、覚えている結果が混ざらない。"""
+    for _ in range(2):
+        assert braille(engine.translate("OK")[0]) == "⠠⠠⠕⠅"
+        assert braille(engine.translate("OK", noConversion=True)[0]) == "⡕⡅"
+
+
+@both_modes
+def test_trailing_space_is_kept(engine: MomoEngine, noConversion: bool):
     """NVDA は行末のカーソル用に空白を足すので、それが点字に残ってカーソルを置けること。"""
     text = "テスト "
-    cells, _, rawToBraille, cursor = engine.translate(text, len(text) - 1)
+    cells, _, rawToBraille, cursor = engine.translate(text, len(text) - 1, noConversion)
     assert cells[-1] == 0
     assert cursor == rawToBraille[-1] == len(cells) - 1
 

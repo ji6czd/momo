@@ -11,6 +11,9 @@ MODELS = ("large", "medium", "small")
 ENGLISH_TABLE = "english_ueb_grade1"
 """日本語を含まない行の点訳に使う英語のテーブル（UEB 1級・無縮約）。"""
 
+NO_CONVERSION_TABLE = "japanese_no_conversion"
+"""無変換で使うテーブル。英数字と記号を 1 文字 1 マスのコンピューター点字（NABCC、8 点）で書く。"""
+
 CACHE_SIZE = 256
 """点訳結果を覚えておく行数。カーソルを動かすたびに同じ行が点訳し直されるので、それを省く。"""
 
@@ -62,12 +65,17 @@ class MomoEngine:
             model, custom_dict=customDict or None
         )
         self._translator = momors.BrailleTranslator(english=ENGLISH_TABLE)
+        # 無変換では、日本語を含まない行も英語（UEB）に回さず同じ表で書く。
+        self._noConversionTranslator = momors.BrailleTranslator(
+            japanese=NO_CONVERSION_TABLE, english=None
+        )
         self._translateLine = lru_cache(maxsize=cacheSize)(self._translateUncached)
 
     def _translateUncached(
-        self, text: str
+        self, text: str, noConversion: bool
     ) -> tuple[tuple[int, ...], tuple[int, ...], tuple[int, ...]]:
-        line = self._translator.translate_line(text, self._predictor)
+        translator = self._noConversionTranslator if noConversion else self._translator
+        line = translator.translate_line(text, self._predictor)
         cells = tuple(_cell(c) for c in line.braille)
         return (
             cells,
@@ -85,16 +93,19 @@ class MomoEngine:
         self,
         inbuf: str,
         cursorPos: int | None = None,
+        noConversion: bool = False,
     ) -> tuple[list[int], list[int], list[int], int | None]:
         """1 行を点訳する。戻り値は louisHelper.translate と同じ。
 
+        :param noConversion: 真なら無変換（英数字と記号はコンピューター点字）で書く。
+                漢字の読みと語の切れ目のマスあけは、どちらでも同じ。
         :return: セル、点字の各位置 → 原文の位置、原文の各位置 → 点字の位置、
                 点字でのカーソル位置（``cursorPos`` が ``None`` なら ``None``）。
         """
         # louisHelper.translate と同じく NUL を除いてから点訳する（位置は除いた後の文字列で数える）。
         text = inbuf.replace("\0", "")
         if text:
-            cells, brailleToRaw, rawToBraille = self._translateLine(text)
+            cells, brailleToRaw, rawToBraille = self._translateLine(text, noConversion)
         else:
             cells = brailleToRaw = rawToBraille = ()
         if cursorPos is None:

@@ -3,9 +3,10 @@
 #
 # NVDA には点訳エンジンを差し替える公開 API が無く、出力の点訳はすべて
 # louisHelper.translate を通る（braille の Region.update から呼ばれる）。この関数を包み、
-# 出力テーブルにこのアドオンの「日本語（momo）」（momo-ja.utb）が選ばれているときだけ
-# momo で点訳する。ほかのテーブルでは元の関数をそのまま呼ぶ（日本語版の kuraji も動く）。
-# momo-ja.utb は liblouis が表の情報を読むためだけの名目上の表。
+# 出力テーブルにこのアドオンの「日本語（momo）」（momo-ja.utb）か「日本語（momo・無変換）」
+# （momo-ja-no-conversion.utb）が選ばれているときだけ momo で点訳する。ほかのテーブルでは
+# 元の関数をそのまま呼ぶ（日本語版の kuraji も動く）。
+# この 2 つの .utb は liblouis が表の情報を読むためだけの名目上の表。
 
 import os
 import sys
@@ -26,6 +27,12 @@ from .engine import MODELS, MomoEngine
 
 TABLE = "momo-ja.utb"
 """このアドオンが登録する出力テーブル（manifest.ini の [brailleTables]）。"""
+
+TABLE_NO_CONVERSION = "momo-ja-no-conversion.utb"
+"""同じく、いつも無変換（英数字と記号はコンピューター点字）で点訳する出力テーブル。"""
+
+_NVDAJP_TABLE = "ja-jp-comp6.utb"
+"""日本語版の NVDA だけが登録する出力テーブル。日本語版かどうかを見分けるのに使う。"""
 
 CONFIG_SECTION = "momoBraille"
 
@@ -56,7 +63,28 @@ def _importMomors():
 
 
 def _isMomoTable(fileName: str | None) -> bool:
-    return bool(fileName) and fileName.casefold() == TABLE
+    return bool(fileName) and fileName.casefold() in (TABLE, TABLE_NO_CONVERSION)
+
+
+def _isJapaneseNvda() -> bool:
+    """日本語版の NVDA か。"""
+    try:
+        brailleTables.getTable(_NVDAJP_TABLE)
+    except LookupError:
+        return False
+    return True
+
+
+def _usesNoConversion(fileName: str) -> bool:
+    """momo の表 ``fileName`` で、無変換で点訳するか。
+
+    日本語版では「日本語（momo）」のままでも、点字設定の「コンピューター点字(NABCC)を使用」が
+    オンなら無変換にする（日本語版の kuraji と同じ）。この設定（``expandAtCursor``）は、本家では
+    「カーソル位置の単語をコンピューター点字に展開」で意味が違い、既定でオンなので、見ない。
+    """
+    if fileName.casefold() == TABLE_NO_CONVERSION:
+        return True
+    return config.conf["braille"]["expandAtCursor"] and _isJapaneseNvda()
 
 
 def _fallbackTable() -> str:
@@ -152,7 +180,9 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
         try:
             engine = self._getEngine()
             if engine is not None:
-                return engine.translate(inbuf, cursorPos)
+                return engine.translate(
+                    inbuf, cursorPos, noConversion=_usesNoConversion(tableList[0])
+                )
         except Exception as e:  # noqa: BLE001 -- 点字の更新に例外を漏らさず liblouis で点訳する
             self._logError(e)
         fallback = [_fallbackTable(), *tableList[1:]]
@@ -238,7 +268,8 @@ class MomoSettingsPanel(SettingsPanel):
         helper.addItem(
             wx.StaticText(
                 self,
-                label="点字設定の出力テーブルで「日本語（momo）」を選んだときに、momo で点訳します。",
+                label="点字設定の出力テーブルで「日本語（momo）」を選んだときに、momo で点訳します。\n"
+                "「日本語（momo・無変換）」なら、英数字と記号をコンピューター点字(NABCC)で書きます。",
             ),
         )
 

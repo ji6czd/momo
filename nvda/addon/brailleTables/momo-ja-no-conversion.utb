@@ -1,0 +1,14 @@
+# momo-ja-no-conversion.utb: NVDA アドオン momoBraille のための名目上の表（無変換）
+#
+# 実際の点訳は momo（momors_py の japanese_no_conversion）が行う。漢字の読みとマスあけは
+# momo-ja.utb と同じで、英数字と記号を 1 文字 1 マスのコンピューター点字（NABCC、8 点）で書く。
+# NVDA はこの表が選ばれると liblouis で表の情報（言語）を読むので、liblouis が読める
+# 正しい表として置いている。中身は momo の点訳には使わない。
+#
+#-index-name: Japanese, momo, no conversion
+#-display-name: Japanese (momo, no conversion)
+#+language: ja
+#+type: computer
+#+dots: 8
+
+include unicode-braille.utb

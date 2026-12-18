@@ -13,6 +13,7 @@ import pytest
 from conftest import PLUGIN_DIR
 
 MOMO = "momo-ja.utb"
+NO_CONVERSION = "momo-ja-no-conversion.utb"
 PATTERNS = "braille-patterns.cti"
 
 
@@ -56,6 +57,13 @@ def nvda(monkeypatch):
     ns.originalCalls = []
     ns.displays = 0
     ns.defaultTable = "ja-jp-comp6.utb"
+    # 登録済みの表。ja-jp-comp6.utb があれば日本語版の NVDA
+    ns.tables = {"ja-jp-comp6.utb", "ja-kantenji.utb", MOMO, NO_CONVERSION}
+
+    def getTable(fileName):
+        if fileName not in ns.tables:
+            raise KeyError(fileName)
+        return types.SimpleNamespace(fileName=fileName)
 
     def originalTranslate(tableList, inbuf, typeform=None, cursorPos=None, mode=0):
         ns.originalCalls.append(list(tableList))
@@ -85,8 +93,12 @@ def nvda(monkeypatch):
         TableType=_TableType,
         DEFAULT_TABLE="en-ueb-g1.ctb",
         getDefaultTableForCurLang=lambda tableType: ns.defaultTable,
+        getTable=getTable,
     )
-    ns.conf = _Conf(momoBraille={"model": "large", "customDict": ""})
+    ns.conf = _Conf(
+        momoBraille={"model": "large", "customDict": ""},
+        braille={"expandAtCursor": False},
+    )
     ns.conf.spec = {}
     ns.profileSwitch = _ExtensionPoint()
     module("config", conf=ns.conf, post_configProfileSwitch=ns.profileSwitch)
@@ -150,6 +162,47 @@ def test_momo_table_uses_momo(nvda):
     assert nvda.plugin._engine is engine, "同じ設定なら読み直さない"
 
 
+@pytest.mark.parametrize(
+    ("table", "japaneseNvda", "expandAtCursor", "noConversion"),
+    [
+        # 日本語版の「日本語（momo）」は「コンピューター点字(NABCC)を使用」に従う
+        (MOMO, True, False, False),
+        (MOMO, True, True, True),
+        (MOMO.upper(), True, True, True),
+        # 本家では同じ設定の意味が違い、既定でオンなので、見ない
+        (MOMO, False, False, False),
+        (MOMO, False, True, False),
+        # 「日本語（momo・無変換）」はいつも無変換
+        (NO_CONVERSION, True, False, True),
+        (NO_CONVERSION, True, True, True),
+        (NO_CONVERSION, False, False, True),
+        (NO_CONVERSION, False, True, True),
+        (NO_CONVERSION.upper(), False, False, True),
+    ],
+)
+def test_no_conversion(nvda, table, japaneseNvda, expandAtCursor, noConversion):
+    if not japaneseNvda:
+        nvda.tables.remove("ja-jp-comp6.utb")
+    nvda.conf["braille"]["expandAtCursor"] = expandAtCursor
+    cells, _, _, cursor = nvda.louisHelper.translate([table, PATTERNS], "OK")
+    braille = "".join(chr(0x2800 + c) for c in cells)
+    assert braille == ("⡕⡅" if noConversion else "⠠⠠⠕⠅")
+    assert cursor is None
+    assert nvda.originalCalls == []
+
+
+def test_toggling_nabcc_keeps_engine(nvda):
+    """NABCC の切り替えはすぐ効き、モデルを読み直さない。"""
+    results = []
+    engines = set()
+    for checked in (False, True, False):
+        nvda.conf["braille"]["expandAtCursor"] = checked
+        results.append(nvda.louisHelper.translate([MOMO, PATTERNS], "OK")[0])
+        engines.add(nvda.plugin._engine)
+    assert results[0] == results[2] != results[1]
+    assert len(engines) == 1
+
+
 def test_settings_change_reloads_engine(nvda):
     nvda.louisHelper.translate([MOMO, PATTERNS], "猫")
     assert nvda.plugin._engine.model == "large"
@@ -158,7 +211,8 @@ def test_settings_change_reloads_engine(nvda):
     assert nvda.plugin._engine.model == "small"
 
 
-def test_failure_falls_back_to_liblouis_and_logs_once(nvda, monkeypatch):
+@pytest.mark.parametrize("table", [MOMO, NO_CONVERSION])
+def test_failure_falls_back_to_liblouis_and_logs_once(nvda, monkeypatch, table):
     builds = []
     build = nvda.plugin.buildEngine
     monkeypatch.setattr(
@@ -166,15 +220,16 @@ def test_failure_falls_back_to_liblouis_and_logs_once(nvda, monkeypatch):
     )
     nvda.conf["momoBraille"]["customDict"] = "Z:/no/such/dict.tsv"
     for text in ("吾輩は猫である", "猫"):
-        cells, _, _, _ = nvda.louisHelper.translate([MOMO, PATTERNS], text)
+        cells, _, _, _ = nvda.louisHelper.translate([table, PATTERNS], text)
         assert cells == [1] * len(text)
     assert nvda.originalCalls == [[nvda.defaultTable, PATTERNS]] * 2
     assert len(builds) == 1, "失敗した設定のまま読み直さない"
     assert [level for level, _ in nvda.log.records].count("error") == 1
 
 
-def test_fallback_avoids_momo_as_default(nvda):
-    nvda.defaultTable = MOMO
+@pytest.mark.parametrize("table", [MOMO, NO_CONVERSION])
+def test_fallback_avoids_momo_as_default(nvda, table):
+    nvda.defaultTable = table
     assert nvda.module._fallbackTable() == "en-ueb-g1.ctb"
 
 
@@ -182,9 +237,12 @@ def test_profile_switch_refreshes_display(nvda):
     before = nvda.displays
     nvda.profileSwitch.notify(prevConf=None)
     assert nvda.displays == before + 1
+    nvda.handler.table.fileName = NO_CONVERSION
+    nvda.profileSwitch.notify(prevConf=None)
+    assert nvda.displays == before + 2
     nvda.handler.table.fileName = "ja-jp-comp6.utb"
     nvda.profileSwitch.notify(prevConf=None)
-    assert nvda.displays == before + 1, "momo の表でなければ作り直さない"
+    assert nvda.displays == before + 2, "momo の表でなければ作り直さない"
 
 
 def test_terminate_restores(nvda):

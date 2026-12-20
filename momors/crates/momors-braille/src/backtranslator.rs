@@ -95,9 +95,13 @@ pub struct BackTransState {
     skip_spaces: u8,
     /// 開いたままの括弧。ビットは括弧の組ごと（[`Rev`] の `bit`）。
     open_pairs: u32,
-    /// 直前が空白・行頭・開き括弧か。外国語引用符の開きは、ここにしか来ない。
+    /// 直前が空白・行頭・開き括弧か。外国語引用符の開きは、ここか記号の直後
+    /// （[`Self::after_symbol`]）にしか来ない。
     /// 閉じ括弧は、空の括弧（[`Self::empty_pair`]）でなければ、ここには来ない。
     word_start: bool,
+    /// 直前が日本語の記号（# ～ ○ など）か。記号の後にあけずに続く英語も、
+    /// 外国語引用符で始まる（#Twitter）。
+    after_symbol: bool,
     /// 開いてから空白しか来ていない括弧のビット（なければ 0）。
     empty_pair: u32,
     /// 数字・外来語モードで、直前が数字・英字でなく記号（小数点など）か。
@@ -118,6 +122,7 @@ impl Default for BackTransState {
             skip_spaces: 0,
             open_pairs: 0,
             word_start: true,
+            after_symbol: false,
             empty_pair: 0,
             after_mark: false,
             after_letter: None,
@@ -318,7 +323,7 @@ fn toggle_side(rest: &[char], bit: u32, empty_pair: u32, state: &BackTransState)
 
 /// 開き・閉じが同じ括弧のセル（「」＝⠤、（）＝⠶）ごとに、そのセルを含む 2 セル以上の記号の
 /// 点字と、その中でのセルの位置を集める（～＝⠤⠤、：＝⠠⠤、『＝⠰⠤、』＝⠤⠆、“＝⠐⠤、
-/// ｛＝⠐⠶、【＝⠰⠶ など）。先を見て次の括弧を探すとき、これらの中のセルは括弧と数えない。
+/// {＝⠐⠶、【＝⠰⠶ など）。先を見て次の括弧を探すとき、これらの中のセルは括弧と数えない。
 ///
 /// ただし、記号からそのセルを除いた前と後ろが、どちらも空か かな なら、括弧＋かなとも
 /// 読めるので集めない（”＝⠤⠂ は 」＋ッ＝「ア」ッテ とも読める）。
@@ -569,7 +574,7 @@ enum Event {
 ///   丸数字・元号などの、読みを点字で書いただけのもの（`back = false`）は、
 ///   逆変換では読みのまま（①＝⠶⠼⠁⠶ は（1））。
 /// - **長い点字が先**: かな・記号は長く当たるほうを採る（⠂⠂⠂ は ッッッ でなく …）。
-///   テーブルの記号は外字符より先に当てる（⠰⠏ は外字符＋p でなく ％）。
+///   テーブルの記号は外字符より先に当てる（⠰⠏ は外字符＋p でなく %）。
 /// - **括弧**: 開き・閉じが同じ点字（「」＝⠤、（）＝⠶）は、空白・行頭・開き括弧の直後なら
 ///   開きとして読む（閉じ括弧の前はあけない）。文字の直後なら、開いたままのときは閉じ、
 ///   開いていないときは、後ろが空白か入力の終わりなら閉じ（前の行・段落で開いた括弧が
@@ -600,7 +605,7 @@ enum Event {
 ///   同じ並びなので、閉じかぎを落とすことがある。「 が開いていれば閉じ（」ト が多いので、
 ///   英語の後のような先読みはしない）。
 /// - **外国語引用符**（テーブルの `[flags.foreign_quote]`、日本語１級では ⠦ … ⠴）:
-///   空白・行頭・開き括弧の直後の ⠦ から ⠴ までを、英語点字（UEB grade 1。英字・
+///   空白・行頭・開き括弧・記号の直後の ⠦ から ⠴ までを、英語点字（UEB grade 1。英字・
 ///   大文字符・数符・記号）で読む。⠦ ⠴ 自体は出力しない（`⠦⠠⠽⠁⠓⠕⠕⠖⠴` は Yahoo!）。
 ///   それ以外の場所の ⠦ は逆引きできない文字として扱う。
 /// - **不可逆**: 順変換は漢字→かなで情報が落ちるため、復元できるのはかな表層まで。
@@ -613,7 +618,8 @@ enum Event {
 ///   順変換もそのまま残した文字で数字・外来語モードを終えるので、両方向を
 ///   PassThrough にすれば往復が合う。
 pub struct BrailleBackTranslator {
-    /// 日本語の文脈で引く点字（1〜[`MAX_SEQ`] セル）。かなと `[table.punct.jp]` の記号。
+    /// 日本語の文脈で引く点字（1〜[`MAX_SEQ`] セル）。かなと `[table.punct.jp]` の記号、
+    /// `[table.punct.latin]` の 2 セル以上の記号。
     jp: HashMap<Vec<char>, JpEntry>,
     /// `jp` の 2 セル以上の点字の途中（真の接頭辞）→ その先にある点字。
     jp_prefixes: HashMap<Vec<char>, Vec<Vec<char>>>,
@@ -688,14 +694,21 @@ impl BrailleBackTranslator {
                 letter,
             });
         }
-        let punct_latin: HashMap<char, Rev> =
-            build_punct_rev(&table, &table.punct_latin, &mut bits)
-                .into_iter()
-                .filter_map(|(key, rev)| match key[..] {
-                    [c] => Some((c, rev)),
-                    _ => None, // 複数セルの ASCII 記号は現状存在しない
-                })
-                .collect();
+        // 複数セルの ASCII 記号（#＝⠰⠩、%＝⠰⠏）は日本語の記号と同じに引く。
+        // 1 セルのもの（:＝⠒ など）はかなと重なるので、外来語モードだけで引く
+        let mut punct_latin: HashMap<char, Rev> = HashMap::new();
+        for (key, rev) in build_punct_rev(&table, &table.punct_latin, &mut bits) {
+            if let [cell] = key[..] {
+                punct_latin.insert(cell, rev);
+            } else {
+                // かな・日本語の記号と重ならないことは、テーブルの読み込みで確かめてある
+                jp.entry(key).or_insert(JpEntry {
+                    rev,
+                    symbol: true,
+                    letter: false,
+                });
+            }
+        }
 
         let toggle_parts = build_toggle_parts(&jp);
 
@@ -918,6 +931,7 @@ impl BrailleBackTranslator {
                     state.skip_spaces -= 1;
                     pos += 1;
                     state.word_start = true;
+                    state.after_symbol = false;
                     state.after_letter = None;
                     events.push(Event::Absorb(pos));
                     continue;
@@ -936,7 +950,13 @@ impl BrailleBackTranslator {
             let (text, used) = self.read(rest, last, &mut state);
             pos += used;
             if used > 0 {
-                state.after_letter = match self.jp.get(&rest[..used]) {
+                // 複数セルの記号は、数字・外来語モードでも当たる（[`Self::jp_match`]）
+                let entry = self
+                    .jp
+                    .get(&rest[..used])
+                    .filter(|_| was_normal || (used >= 2 && !in_quote));
+                state.after_symbol = entry.is_some_and(|e| e.symbol);
+                state.after_letter = match entry {
                     Some(e) if was_normal && e.letter => {
                         if e.symbol {
                             self.letter_exit
@@ -1079,8 +1099,10 @@ impl BrailleBackTranslator {
                     state.capital = Capital::None;
                     return (None, 1);
                 }
-                // 空白・行頭・開き括弧の直後の ⠦ → 外国語引用符
-                if state.word_start && self.quote.as_ref().is_some_and(|q| cell == q.open) {
+                // 空白・行頭・開き括弧・記号の直後の ⠦ → 外国語引用符
+                if (state.word_start || state.after_symbol)
+                    && self.quote.as_ref().is_some_and(|q| cell == q.open)
+                {
                     state.mode = Mode::Quote;
                     state.capital = Capital::None;
                     return (None, 1);
@@ -1672,7 +1694,7 @@ mod tests {
         assert_eq!(t.back_translate("⠰⠤⠁⠤⠆"), "『ア』");
         assert_eq!(t.back_translate("⠐⠤⠁⠤⠂"), "“ア”");
         assert_eq!(t.back_translate("⠰⠶⠁⠶⠆"), "【ア】");
-        assert_eq!(t.back_translate("⠐⠶⠁⠶⠂"), "｛ア｝");
+        assert_eq!(t.back_translate("⠐⠶⠁⠶⠂"), "{ア}");
         assert_eq!(t.back_translate("⠰⠄⠁⠠⠆"), "‘ア’");
     }
 
@@ -1694,7 +1716,7 @@ mod tests {
     fn closing_cells_without_open_bracket_read_as_kana() {
         // ⠤⠂ は 》” の形だが、開き括弧が開いていなければ 」＋ッ（「ア」ッテ）
         assert_eq!(bt().back_translate("⠤⠁⠤⠂⠟"), "「ア」ッテ");
-        // ｛ が開いていなければ ⠶⠂ は ）＋ッ
+        // { が開いていなければ ⠶⠂ は ）＋ッ
         assert_eq!(bt().back_translate("⠶⠁⠶⠂⠟"), "（ア）ッテ");
     }
 
@@ -1726,8 +1748,19 @@ mod tests {
 
     #[test]
     fn table_symbol_before_foreign_word() {
-        // ⠰⠏ は外字符＋p でなく ％（テーブルの記号を先に当てる）
-        assert_eq!(bt().back_translate("⠼⠑⠚⠰⠏"), "50％");
+        // ⠰⠏ は外字符＋p でなく %（テーブルの記号を先に当てる）
+        assert_eq!(bt().back_translate("⠼⠑⠚⠰⠏"), "50%");
+    }
+
+    #[test]
+    fn number_ampersand_asterisk() {
+        let t = bt();
+        assert_eq!(t.back_translate("⠰⠩⠼⠁"), "#1");
+        assert_eq!(t.back_translate("⠰⠠⠉⠰⠩⠀⠞"), "C# ト");
+        assert_eq!(t.back_translate("⠰⠠⠟⠰⠯⠰⠠⠁"), "Q&A");
+        assert_eq!(t.back_translate("⠰⠡⠼⠁"), "*1");
+        // 読点の後は必ずあけるので、、＋クとは並びが違う
+        assert_eq!(t.back_translate("⠁⠰⠀⠩"), "ア、ク");
     }
 
     #[test]
@@ -1871,7 +1904,7 @@ mod tests {
 
     #[test]
     fn foreign_quote_needs_word_start() {
-        // ⠦ は空白・行頭・開き括弧の直後にしか来ない。それ以外は逆引きできない文字
+        // ⠦ は空白・行頭・開き括弧・記号の直後にしか来ない。それ以外は逆引きできない文字
         assert_eq!(bt().back_translate("⠁⠦⠃"), "アイ");
         assert_eq!(bt_pass().back_translate("⠁⠦⠃"), "ア⠦イ");
         // 外字符の英字の直後も始まりではない
@@ -1983,7 +2016,7 @@ mod tests {
         };
         // ”＝⠤⠂ は 」＋ッ とも読めるので入らない
         assert_eq!(keys('⠤'), ["⠐⠤@1", "⠠⠤@1", "⠤⠆@0", "⠤⠤@0", "⠤⠤@1", "⠰⠤@1"]);
-        // ｝＝⠶⠂ も （）＋ッ とも読めるので入らない
+        // }＝⠶⠂ も （）＋ッ とも読めるので入らない
         assert_eq!(keys('⠶'), ["⠐⠶@1", "⠰⠶@1", "⠶⠆@0"]);
     }
 
@@ -2112,7 +2145,17 @@ mod tests {
             "ア～イ",
             "8ジ～17ジ",
             "ア～ ソー",
-            "50％",
+            "50%",
+            "#1",
+            "C#ト",
+            "Q&A",
+            "*1",
+            // 記号の後にあけずに続く外国語引用符
+            "#Twitterデ",
+            "トヨタ&Microsoft",
+            "ア～Twitter",
+            "○Twitter",
+            "（ア）Twitter",
             "○ア",
             "「100」ト",
             "「100」",

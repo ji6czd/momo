@@ -360,7 +360,13 @@ classes = ["stop", "pause", "open", "close", "inline", "letter"]
 "！" = { braille = "⠖", class = "stop" }
 "？" = { braille = "⠢", class = "stop" }
 "：" = { braille = "⠠⠤", class = "pause" }
-"％" = { braille = "⠰⠏", class = "pause" }
+# ％ ＃ ＆ ＊ ｛ ｝ は、半角（[table.punct.latin]）と同じ点字。97% や #hogehoge のように
+# 半角で書くことが多いので、逆変換は半角のほうに戻す
+"％" = { braille = "⠰⠏", class = "pause", back = false }
+# ＃ ＆ ＊ には class を付けない。前後をあけるかは語による（Q＆A は続ける）ので、～ と同じくモデルに任せる
+"＃" = { braille = "⠰⠩", back = false }
+"＆" = { braille = "⠰⠯", back = false }
+"＊" = { braille = "⠰⠡", back = false }
 "／" = { braille = "⠌", class = "pause", back = false }
 # ～ にはあえて class を付けない（2026-07-22 に pause から外した）。後ろをあけるかは
 # 文で違う（8時～17時 は続ける／あ～ そういうことか はあける）ので、読みのモデルが
@@ -377,8 +383,8 @@ classes = ["stop", "pause", "open", "close", "inline", "letter"]
 "）" = { braille = "⠶", class = "close" }
 "［" = { braille = "⠰⠶", class = "open", back = false }
 "］" = { braille = "⠶⠆", class = "close", back = false }
-"｛" = { braille = "⠐⠶", class = "open" }
-"｝" = { braille = "⠶⠂", class = "close" }
+"｛" = { braille = "⠐⠶", class = "open", back = false }
+"｝" = { braille = "⠶⠂", class = "close", back = false }
 "【" = { braille = "⠰⠶", class = "open" }
 "】" = { braille = "⠶⠆", class = "close" }
 "‘" = { braille = "⠰⠄", class = "open" }
@@ -483,6 +489,15 @@ classes = ["stop", "pause", "open", "close", "inline", "letter"]
 "(" = { braille = "⠶", class = "open" }
 ")" = { braille = "⠶", class = "close" }
 "/" = { braille = "⠌", class = "pause" }
+# 全角（[table.punct.jp]）と同じ点字で書く半角の記号。逆変換は、~ のほかはこちらに戻す。
+# 2 セル以上の記号は、逆変換ではかなの中でも読む（1 セルのものは外来語の中だけ）
+"%" = { braille = "⠰⠏", class = "pause" }
+"#" = "⠰⠩"
+"&" = "⠰⠯"
+"*" = "⠰⠡"
+"~" = { braille = "⠤⠤", back = false }                   # 12～15 のように全角で書くことが多いので、～ に戻す
+"{" = { braille = "⠐⠶", class = "open" }
+"}" = { braille = "⠶⠂", class = "close" }
 # ASCIIではないLatin
 "¥" = "⠫"
 

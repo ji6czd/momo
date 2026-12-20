@@ -119,6 +119,13 @@ pub(crate) struct PunctCell {
     pub back: bool,
 }
 
+impl PunctCell {
+    /// 点字が 2 セル以上か。2 セル以上の記号は、英字の記号でも日本語の文脈で引く。
+    pub fn is_multi_cell(&self) -> bool {
+        self.braille.chars().nth(1).is_some()
+    }
+}
+
 #[derive(Debug, Deserialize, Default)]
 struct RawMetadata {
     name: Option<String>,
@@ -593,11 +600,14 @@ impl Table {
         let punct_latin =
             build_punct_cells(CLASS_PUNCT_LATIN, "latin", raw.table.punct.latin, &declared)?;
         let transitions = parse_transitions(raw.transitions, &declared)?;
-        // 逆変換で日本語の文脈ではかなと punct.jp を、英字の文脈ではラテン文字と
-        // punct.latin を一緒に引くので、その範囲で点字が重ならないこと
+        // 逆変換で日本語の文脈ではかなと punct.jp と 2 セル以上の punct.latin を、
+        // 英字の文脈ではラテン文字と punct.latin を一緒に引くので、その範囲で点字が
+        // 重ならないこと
         check_back_overlaps(
             "jp",
-            &punct_jp,
+            punct_jp
+                .iter()
+                .chain(punct_latin.iter().filter(|(_, cell)| cell.is_multi_cell())),
             &[&raw.table.kana.single, &raw.table.kana.compound],
         )?;
         check_back_overlaps("latin", &punct_latin, &[&raw.table.latin])?;
@@ -840,17 +850,17 @@ fn build_punct_cells(
 
 /// 逆変換で点字から戻す先が一つに決まるかを検証する。
 ///
-/// 逆変換は `back` が true の記号を、同じ文脈で読む文字（日本語の記号ならかな、
-/// 英字の記号ならラテン文字）と一緒に引く。同じ点字に戻し先が二つ以上あると決まらないので
+/// 逆変換は `back` が true の記号を、同じ文脈で読む文字（日本語の記号と 2 セル以上の
+/// 英字の記号ならかな、英字の記号ならラテン文字）と一緒に引く。同じ点字に戻し先が二つ以上あると決まらないので
 /// エラーにする。採らない記号には `back = false` を付ける。
 ///
 /// - 開き括弧と閉じ括弧が一つずつ同じ点字を持つ組（「」＝⠤）は、開いているかどうかで
 ///   決まるので許す。
 /// - 点字スペースを含むもの（語境界スペース・全角スペース）は、逆変換ではスペースとして
 ///   扱うので除く。
-fn check_back_overlaps(
+fn check_back_overlaps<'a>(
     section: &str,
-    punct: &HashMap<String, PunctCell>,
+    punct: impl IntoIterator<Item = (&'a String, &'a PunctCell)>,
     letters: &[&HashMap<String, String>],
 ) -> Result<()> {
     let has_space = |b: &str| b.contains(BRAILLE_SPACE);
@@ -1135,6 +1145,25 @@ classes = ["inline"]
         let err = Table::from_toml(&toml).unwrap_err();
         assert!(matches!(err, Error::Validation(_)), "{err}");
         assert!(err.to_string().contains("○ ●"), "{err}");
+    }
+
+    #[test]
+    fn back_overlap_between_jp_and_multi_cell_latin_is_rejected() {
+        // 2 セル以上の英字の記号は、日本語の文脈でも引く
+        let toml = |back: &str| {
+            minimal_toml(&format!(
+                r##"
+[table.punct]
+[table.punct.jp]
+"＃" = {{ braille = "⠰⠩", back = {back} }}
+[table.punct.latin]
+"#" = "⠰⠩"
+"##
+            ))
+        };
+        let err = Table::from_toml(&toml("true")).unwrap_err();
+        assert!(err.to_string().contains("# ＃"), "{err}");
+        Table::from_toml(&toml("false")).expect("全角に back = false があれば通る");
     }
 
     #[test]

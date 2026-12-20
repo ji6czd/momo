@@ -843,6 +843,35 @@ classes = ["stop", "inline"]
     }
 
     #[test]
+    fn halfwidth_symbols_same_as_fullwidth() {
+        let cases = [
+            ("50%オフ", "⠼⠑⠚⠰⠏⠀⠊⠭"),
+            ("10%、", "⠼⠁⠚⠰⠏⠰"),
+            ("#1", "⠰⠩⠼⠁"),
+            ("C#ト", "⠰⠠⠉⠰⠩⠞"),
+            ("Q&A", "⠰⠠⠟⠰⠯⠰⠠⠁"),
+            ("A & B", "⠰⠠⠁⠀⠰⠯⠀⠰⠠⠃"),
+            ("*1", "⠰⠡⠼⠁"),
+            ("8ジ~9ジ", "⠼⠓⠐⠳⠤⠤⠼⠊⠐⠳"),
+            ("{ア}", "⠐⠶⠁⠶⠂"),
+        ];
+        for (half, want) in cases {
+            let full: String = half
+                .chars()
+                .map(|c| match c {
+                    '%' | '#' | '&' | '*' | '~' | '{' | '}' => {
+                        char::from_u32(c as u32 + 0xFEE0).unwrap()
+                    }
+                    _ => c,
+                })
+                .collect();
+            for src in [half, &full] {
+                assert_eq!(conv().translate(src).unwrap().braille_text(), want, "{src}");
+            }
+        }
+    }
+
+    #[test]
     fn index_foreign_quote() {
         // ⠦ は先頭の文字、⠴ は最後の文字の範囲に入る
         let r = conv().translate("ア World 1 ア").unwrap();

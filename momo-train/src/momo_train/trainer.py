@@ -34,7 +34,6 @@ from .features import (
 from .utils import (
     split_on_unescaped_slash,
     CharType,
-    get_basic_char_category,
     normalize_one_to_one,
 )
 from .name_dict import (
@@ -144,7 +143,7 @@ def _validate_label_chars(r_label: str, line_num: int) -> None:
 
 
 # 読みが原文と異なってよい（=読みを学習する）日本語の文字種。
-# これ以外の非ASCII文字（全角記号・全角英数字・丸数字など）は
+# これ以外の非ASCII文字（全角記号・丸数字など）は
 # 点字変換側でパターン置換する方針のため、読みは原文と同一でなければならない。
 _READING_CTYPES = frozenset(
     {
@@ -154,6 +153,31 @@ _READING_CTYPES = frozenset(
         CharType.JAPANESE_NUMERIC,
     }
 )
+
+
+# 学習データ（原文・読みとも）に書いてはいけない幅の文字: (範囲の始まり, 終わり, 呼び名)。
+# 英数字は半角、カタカナは全角に揃える。記号（！？（）など）はどちらの幅でもよい。
+_FORBIDDEN_WIDTHS = [
+    (0xFF10, 0xFF19, "全角の数字"),
+    (0xFF21, 0xFF3A, "全角の英字"),
+    (0xFF41, 0xFF5A, "全角の英字"),
+    (0xFF66, 0xFF9F, "半角のカタカナ"),
+]
+
+
+def _check_width(text: str, column: str, line_num: int) -> None:
+    """全角の英数字と半角のカタカナが混じっていれば止める。
+
+    幅の違う同じ字を残すと、あとの処理がすべて両方の幅を考えなければならなくなる。
+    推論の入力（利用者の文）の幅は、正規化（utils.normalize_input）が揃えるので問わない。
+    """
+    for c in text:
+        for lo, hi, name in _FORBIDDEN_WIDTHS:
+            if lo <= ord(c) <= hi:
+                raise ValueError(
+                    f"(Line {line_num}): {column}に{name} '{c}' があります。\n"
+                    f" -> 英数字は半角、カタカナは全角で書いてください（'{unicodedata.normalize('NFKC', c)}'）。"
+                )
 
 
 def _check_non_ascii_identity(
@@ -170,13 +194,6 @@ def _check_non_ascii_identity(
         return
     clean_label = r_label.replace("+S", "")
     if clean_label in (LABEL_SKIP, LABEL_CONTINUE, target_chars):
-        return
-    # 単一数字のかな読み（"３"→"ミッ" 等）は半角数字（"3"→"ミッ"）と同様に許容する
-    if (
-        ctype == CharType.NUMERIC
-        and clean_label
-        and all(get_basic_char_category(c) == CharType.KATAKANA for c in clean_label)
-    ):
         return
     print(
         f"🚨 警告 (Line {line_num}): 非ASCII文字 '{target_chars}' の読みが "
@@ -203,7 +220,7 @@ def _check_japanese_reading(
         print(
             f"🚨 警告 (Line {line_num}): '{target_chars}' の読み "
             f"'{clean_label}' に半角文字が含まれています。\n"
-            f" -> 日本語の読みはカタカナまたは全角数字で書いてください。"
+            f" -> 日本語の読みはカタカナまたは半角数字で書いてください。"
         )
 
 
@@ -305,6 +322,8 @@ def process_line_to_tsv(line: str, line_num: int, stats: dict = None) -> List[st
         )
 
     raw_part, read_full = parts[0], parts[1]
+    _check_width(raw_part, "原文", line_num)
+    _check_width(read_full, "読み", line_num)
 
     # {…} 人名マークを除去し、人名スパン（除去後座標）を得る。
     # マークは読み列には書かないので、除去後の原文と読みの1:1整列は保たれる。
@@ -355,12 +374,12 @@ def process_line_to_tsv(line: str, line_num: int, stats: dict = None) -> List[st
             name_flag = name_flag_for_unit(orig_idx, len(target_chars), name_spans)
         except ValueError as e:
             raise ValueError(f"(Line {line_num}): {e}") from None
-        # 学習データは推論入力の正規化と揃える: 全角英数字は半角へ畳んで出力する
-        # （検証は上で注釈の原文に対して実施済み。注釈の書き方は変えない）。
+        # 学習データは推論入力の正規化と揃える: 互換漢字は通常の漢字へ畳んで出力する
+        # （全角の英数字は _check_width で止めているので、ここには来ない）。
         rows = _create_tsv_rows(
             normalize_one_to_one(target_chars),
             ctype,
-            normalize_one_to_one(r_label),
+            r_label,
             orig_idx,
             name_flag,
         )

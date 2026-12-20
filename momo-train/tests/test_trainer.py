@@ -154,23 +154,31 @@ class TestProcessLineToTsv:
         with pytest.raises(ValueError, match="対応の取れていない"):
             process_line_to_tsv("{佐藤さんだ。\tサ/トー/ /サ/ン/ダ/。", 1)
 
-    def test_fullwidth_alnum_is_normalized_in_output(self, capsys):
-        # 注釈は全角のまま書き、学習データ出力時に半角へ正規化される
-        # （検証は注釈原文に対して行われるため警告は出ない）
-        rows = process_line_to_tsv("３冊のＱ\t３/サツ/ノ/Ｑ", 1)
+    @pytest.mark.parametrize(
+        ("line", "message"),
+        [
+            ("３冊\t3/サツ", "原文に全角の数字 '３'"),
+            ("3冊\t３/サツ", "読みに全角の数字 '３'"),
+            ("三冊\t３/サツ", "読みに全角の数字 '３'"),
+            ("Ｑの\tQ/ノ", "原文に全角の英字 'Ｑ'"),
+            ("ｑの\tq/ノ", "原文に全角の英字 'ｑ'"),
+            ("ｶの\tカ/ノ", "原文に半角のカタカナ 'ｶ'"),
+            ("知れ\tｼ/レ", "読みに半角のカタカナ 'ｼ'"),
+        ],
+    )
+    def test_forbidden_width_raises(self, line, message):
+        # 英数字は半角、カタカナは全角だけ。行番号を示して止まる
+        with pytest.raises(ValueError, match=rf"Line 7\): {message}"):
+            process_line_to_tsv(line, 7)
+
+    def test_halfwidth_alnum_and_fullwidth_symbols_are_ok(self, capsys):
+        rows = process_line_to_tsv("3冊のQ！？\t3/サツ/ノ/Q/！/？", 1)
         assert "🚨 警告" not in capsys.readouterr().out
         cells = [r.split("\t") for r in rows]
-        assert [c[0] for c in cells] == ["3", "冊", "の", "Q"]
-        assert cells[0][1] == "3"  # 恒等ラベルも半角化
+        assert [c[0] for c in cells] == ["3", "冊", "の", "Q", "！", "？"]
+        assert cells[0][1] == "3"
         assert cells[0][2] == "NUM"
         assert cells[3][1] == "_"  # ALPHA は素通し（ラベルは LABEL_SKIP）
-
-    def test_fullwidth_halfwidth_produce_same_rows(self, capsys):
-        # 正規化により "３冊" と "3冊" は同一の学習データになる
-        rows_fw = process_line_to_tsv("３冊\t３/サツ", 1)
-        rows_hw = process_line_to_tsv("3冊\t3/サツ", 1)
-        capsys.readouterr()
-        assert rows_fw == rows_hw
 
 
 # ------------------------------------------------------------------ #
@@ -180,16 +188,8 @@ class TestCheckNonAsciiIdentity:
     WARN = "🚨 警告"
 
     # 警告されるケース：全角→半角の置換は点字変換側で行う
-    def test_fullwidth_digit_to_halfwidth_warns(self, capsys):
-        _check_non_ascii_identity("３", "NUM", "3", 1)
-        assert self.WARN in capsys.readouterr().out
-
     def test_fullwidth_symbol_to_halfwidth_warns(self, capsys):
         _check_non_ascii_identity("％", "SYMBOL", "%", 1)
-        assert self.WARN in capsys.readouterr().out
-
-    def test_fullwidth_alpha_to_halfwidth_warns(self, capsys):
-        _check_non_ascii_identity("Ａ", "ALPHA", "A", 1)
         assert self.WARN in capsys.readouterr().out
 
     def test_other_char_with_kana_reading_warns(self, capsys):
@@ -221,14 +221,9 @@ class TestCheckNonAsciiIdentity:
         _check_non_ascii_identity("三", "JAPANESE_NUMERIC", "ミッ", 1)
         assert capsys.readouterr().out == ""
 
-    def test_fullwidth_digit_kana_reading_is_ok(self, capsys):
-        # 単一数字のかな読み（"６"→"ムイ"＝六日）は半角数字と同様に許容
-        _check_non_ascii_identity("６", "NUM", "ムイ", 1)
-        assert capsys.readouterr().out == ""
-
     def test_process_line_integration(self, capsys):
         # process_line_to_tsv 経由でも警告が出る
-        process_line_to_tsv("３個\t3/コ", 1)
+        process_line_to_tsv("5％\t5/%", 1)
         assert self.WARN in capsys.readouterr().out
 
 
@@ -269,25 +264,14 @@ class TestCheckJapaneseReading:
         assert capsys.readouterr().out == ""
 
     def test_halfwidth_digit_reading_is_ok(self, capsys):
-        # 漢数字を数字で読む注釈（"三"→"3"）は半角でも全角でもよい
+        # 漢数字を数字で読む注釈（"三"→"3"）は警告しない
         _check_japanese_reading("三", "JAPANESE_NUMERIC", "3", 1)
         # 位取り文字単独（昇格せず KANJI 扱い）の数字読み
         _check_japanese_reading("十", "KANJI", "10", 1)
-        # 半角と全角が混ざってもよい
-        _check_japanese_reading("十", "JAPANESE_NUMERIC", "1０", 1)
         assert capsys.readouterr().out == ""
 
     def test_halfwidth_digit_with_split_marker_is_ok(self, capsys):
         _check_japanese_reading("三", "JAPANESE_NUMERIC", "3+S", 1)
-        assert capsys.readouterr().out == ""
-
-    def test_fullwidth_digit_reading_is_ok(self, capsys):
-        _check_japanese_reading("三", "JAPANESE_NUMERIC", "３", 1)
-        _check_japanese_reading("十", "KANJI", "１０", 1)
-        assert capsys.readouterr().out == ""
-
-    def test_fullwidth_with_split_marker_is_ok(self, capsys):
-        _check_japanese_reading("三", "JAPANESE_NUMERIC", "３+S", 1)
         assert capsys.readouterr().out == ""
 
     def test_skip_label_is_ok(self, capsys):
@@ -301,11 +285,10 @@ class TestCheckJapaneseReading:
         assert "🚨 警告" not in capsys.readouterr().out
 
     def test_kanji_numeral_skip_label_is_ok(self, capsys):
-        # 位取り文字のスキップ（"二十五"→"２/_/５" の '十'）は警告しない
-        rows = process_line_to_tsv("二十五\t２/_/５", 1)
+        # 位取り文字のスキップ（"二十五"→"2/_/5" の '十'）は警告しない
+        rows = process_line_to_tsv("二十五\t2/_/5", 1)
         assert "🚨 警告" not in capsys.readouterr().out
         labels = {r.split("\t")[0]: r.split("\t")[1] for r in rows}
-        # 全角数字の読みは学習データ出力時に半角へ正規化される
         assert labels == {"二": "2", "十": "_", "五": "5"}
 
     def test_non_japanese_ctype_is_not_checked(self, capsys):

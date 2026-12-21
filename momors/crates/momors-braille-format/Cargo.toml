@@ -1,7 +1,9 @@
 [package]
 name = "momors-braille-format"
 description = "Braille file formats as a paged print image: read BES/BET, write BES, BASE and BRF (NABCC or Unicode)."
-# 公開するクレートは momo 本体（workspace.package）と独立に版を上げる。中身を変えたときだけ上げる。
+# 公開するクレートは momo 本体（workspace.package）と独立に版を上げる。中身を変えてもその場では上げない。
+# MOMO のリリースのとき、前のリリースから中身が変わっていれば上げて crates.io に出す
+# （git diff release/<前の版>.. -- momors/crates/momors-braille-format で確かめる）。
 version = "0.15.2"
 edition.workspace = true
 license.workspace = true

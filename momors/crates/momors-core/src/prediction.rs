@@ -1066,6 +1066,8 @@ impl<M: WeightModel> Predictor<M> {
             // skips_boundary_check() が false の文字種（Symbol/SymbolOpen/
             // SymbolClose、括弧類を含む）だけ境界モデルに問い合わせる
             // （ALPHA・カタカナと同型の「読み素通し＋境界モデル」扱い）。
+            // 文末記号でも、英字の語に付いた半角の . ! ? の後に日本語が続くとき
+            // （Inc.は・Yahoo!で）は、英字の後と同じく問い合わせる。
             // ============================================================
             if entry.ctype.is_bypass() {
                 // 学習では記号類は LABEL_SKIP、空白は行そのものが無い。
@@ -1079,7 +1081,8 @@ impl<M: WeightModel> Predictor<M> {
                 parent_has_small_kana = false;
                 parent_kana_byte_end = result.kana_text.len();
                 last_fallback.clear();
-                if !entry.ctype.skips_boundary_check()
+                if (!entry.ctype.skips_boundary_check()
+                    || ends_latin_word_before_japanese(&source_seq, i))
                     && let Some(split) =
                         self.boundary_split(&all_feat_refs[i], &source_seq, i, readings)
                 {
@@ -2930,6 +2933,25 @@ fn ends_latin_word<'a>(mut rev_entries: impl Iterator<Item = &'a SourceEntry>) -
         .is_some_and(|e| e.ctype == CharType::Alpha)
 }
 
+/// 位置 `i` が英字の語の後ろに付いた半角の `.` `!` `?` で、その直後に空白を挟まず
+/// 日本語が続くか（Inc.は・Yahoo!で）。
+///
+/// 文末記号の後は境界モデルに問い合わせない（文の区切りのマスあけは点字の段で入る）。
+/// しかし Inc. や Yahoo! の記号は英字の語の一部で、文の終わりとは限らない。後ろの
+/// かなを助詞としてあけるか（Inc. ワ）、1語として続けるかは、英字の後と同じく
+/// 境界モデルに決めさせる。後ろが英数字や半角の記号なら英字の語の内部（e.g. や
+/// U.S.A.）なので問い合わせず、原文どおり続ける。後ろが空白なら原文があけている。
+fn ends_latin_word_before_japanese(source_seq: &[SourceEntry], i: usize) -> bool {
+    if !matches!(source_seq[i].cp, 0x21 | 0x2E | 0x3F) {
+        return false;
+    }
+    let japanese_follows = source_seq[i + 1..]
+        .iter()
+        .find(|e| !e.ctype.is_skip())
+        .is_some_and(|next| next.ctype != CharType::Space && !is_western_runner(next.cp));
+    japanese_follows && ends_latin_word(source_seq[..i].iter().rev().filter(|e| !e.ctype.is_skip()))
+}
+
 /// 助数詞用小書きカタカナの判定。
 ///
 /// ヵ (U+30F5) と ヶ (U+30F6) は拗音形成に使わないため、
@@ -3402,6 +3424,42 @@ mod tests {
         ] {
             let seq = to_source_seq(text);
             assert!(!starts_word(kana, &seq, i), "{text}");
+        }
+    }
+
+    #[test]
+    fn latin_word_end_asks_boundary_before_japanese() {
+        // 英字の語に付いた半角の . ! ? の後に、空白を挟まず日本語が続く
+        for (text, i) in [
+            ("Inc.は", 3),
+            ("Yahoo!で", 5),
+            ("What?と", 4),
+            ("U.S.A.の", 5),
+            ("vs.人間", 2),
+            ("Wow...すごい", 5),
+        ] {
+            let seq = to_source_seq(text);
+            assert!(ends_latin_word_before_japanese(&seq, i), "{text}");
+        }
+    }
+
+    #[test]
+    fn latin_word_end_does_not_ask_otherwise() {
+        for (text, i) in [
+            // 英字の語の内部・後ろが空白・行末
+            ("e.g.", 1),
+            ("U.S.A.", 1),
+            ("Inc. は", 3),
+            ("Inc.", 3),
+            // 英字の語でない
+            ("3.は", 1),
+            ("すごい!は", 3),
+            // 全角の文末記号・半角の , は対象外
+            ("Yahoo！で", 5),
+            ("A,は", 1),
+        ] {
+            let seq = to_source_seq(text);
+            assert!(!ends_latin_word_before_japanese(&seq, i), "{text}");
         }
     }
 

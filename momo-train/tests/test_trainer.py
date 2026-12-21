@@ -180,6 +180,22 @@ class TestProcessLineToTsv:
         assert cells[0][2] == "NUM"
         assert cells[3][1] == "_"  # ALPHA は素通し（ラベルは LABEL_SKIP）
 
+    def test_ascii_block_gets_char_type_per_char(self):
+        # 英字と記号のブロックも、推論側と同じく文字ごとの文字種を付ける。
+        # マスあけ（+S）はブロックの最後の文字（ここでは .）に付く
+        rows = process_line_to_tsv("Apple Inc.は\tApple Inc./ /ワ", 1)
+        cells = [r.split("\t") for r in rows]
+        assert [c[0] for c in cells][4:11] == ["e", " ", "I", "n", "c", ".", "は"]
+        assert [c[2] for c in cells][4:10] == [
+            "ALPHA",
+            "SPACE",
+            "ALPHA",
+            "ALPHA",
+            "ALPHA",
+            "SYMBOL_STOP",
+        ]
+        assert cells[9][1] == "_+S"
+
 
 # ------------------------------------------------------------------ #
 # _check_non_ascii_identity

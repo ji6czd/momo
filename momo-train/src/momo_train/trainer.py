@@ -276,8 +276,11 @@ def _create_tsv_rows(
 ) -> List[str]:
     """1ブロック分の文字列とラベルから、TSV行リストを生成する"""
     if ctype in _SKIP_CTYPES:
+        # 英字と記号のブロック（Inc. や Apple Inc.）は、文字種を文字ごとに付ける。
+        # 推論側（Rust to_source_seq）は Inc. の . を文末記号、語の間を空白と見るので、
+        # 先頭の文字種（ALPHA）を全行に付けると、学習と推論で特徴量が食い違う。
         return [
-            f"{char}\t{LABEL_SKIP}\t{ctype}\t{orig_idx + i}\t{_expand_name_flag(name_flag, i)}"
+            f"{char}\t{LABEL_SKIP}\t{get_char_type(char)}\t{orig_idx + i}\t{_expand_name_flag(name_flag, i)}"
             for i, char in enumerate(target_chars)
         ]
     # 数字（NUMERIC）は1文字ずつ学習する（推論側も1文字に展開するため整合させる）。

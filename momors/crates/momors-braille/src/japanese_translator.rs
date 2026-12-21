@@ -785,6 +785,23 @@ classes = ["stop", "inline"]
     }
 
     #[test]
+    fn no_conversion_always_splits_latin_and_kana() {
+        // 無変換にはつなぎ符が無いので、英字（と後ろに付いた半角の . ! ?）の後にかなが
+        // 続けば、1語でも助詞でも一マスあける。空白があれば重ねない
+        let nc = JapaneseTranslator::from_embedded_name("japanese_no_conversion").unwrap();
+        let tr = |s: &str| nc.translate(s).unwrap().braille_text().to_owned();
+        assert_eq!(tr("AIニ"), "⡁⡊⠀⠇");
+        assert_eq!(tr("AI ニ"), "⡁⡊⠀⠇");
+        assert_eq!(tr("Xセン"), "⡭⠀⠻⠴");
+        assert_eq!(tr("Inc.ワ"), "⡊⠝⠉⠨⠀⠄");
+        assert_eq!(tr("Yahoo!デ"), "⡽⠁⠓⠕⠕⠮⠀⠐⠟");
+        assert_eq!(tr("What?ト"), "⡺⠓⠁⠞⠹⠀⠞");
+        // かなの前でなければ何も入れない
+        assert_eq!(tr("A!B"), "⡁⠮⡃");
+        assert_eq!(tr("3.14"), "⠒⠨⠂⠲");
+    }
+
+    #[test]
     fn latin_punct_to_kana_splits() {
         // 「a.ア」: 英文ピリオドは class を持たない（punct.latin.stop ではない）ので
         // "punct.latin.stop -> kana" は発火せず、スペースは入らない。

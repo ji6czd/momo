@@ -29,7 +29,9 @@ author = "MOMO Project"
 [transitions]
 # 文字種境界
 # "kana -> latin" = 1 # かな→英字: 外字符（⠰）の前を一マスあける
-# "latin -> kana" = 1 # 英字→かな: 語の切れ目を一マスあける
+# 英字→かな: 無変換にはつなぎ符が無く、英字とかながじかに並ぶと読めないので、
+# 1語（Tシャツ）でも助詞（AI ニ）でも一マスあける。1級の表は読みのモデルに任せる
+"latin -> kana" = 1
 # 半角記号と全角の繊維
 "punct.latin.stop -> kana" = 1
 "punct.latin.pause -> kana" = 1
@@ -422,7 +424,7 @@ classes = ["stop", "pause", "open", "close", "inline", "letter"]
 " " = "⠀"
 "`" = "⠈"
 "~" = "⠘"
-"!" = "⠮"
+"!" = { braille = "⠮", class = "stop" }
 "@" = "⡈"
 "#" = "⠼"
 "$" = "⠫"
@@ -451,7 +453,7 @@ classes = ["stop", "pause", "open", "close", "inline", "letter"]
 "." = { braille = "⠨", class = "stop" }
 ">" = "⠜"
 "/" = "⠌"
-"?" = "⠹"
+"?" = { braille = "⠹", class = "stop" }
 # ASCIIではないLatin
 "¥" = { braille = "⡳", back = false }
 

@@ -1649,7 +1649,8 @@ impl<M: WeightModel> Predictor<M> {
                 last_fallback.clone()
             } else if entry.ctype == CharType::Hiragana {
                 let direct = hiragana_direct(entry);
-                if is_valid_kana_prediction(entry, label, &direct) {
+                let at_word_start = starts_word(&result.kana_text, &source_seq, i);
+                if is_valid_kana_prediction(entry, label, &direct, at_word_start) {
                     label.to_string()
                 } else {
                     dec = DecisionSource::FallbackKana;
@@ -2785,12 +2786,6 @@ fn katakana_passthrough(entry: &SourceEntry) -> String {
     s
 }
 
-/// モデル予測がひらがなユニットに対して合法的かどうかを判定する。
-///
-/// 合法的な逸脱:
-/// - は (U+306F) → ワ  (助詞)
-/// - へ (U+3078) → エ  (助詞)
-/// - う (U+3046) → ー  (長音)
 /// 々の繰り返し判定: 先頭音節の連濁マップ（カタカナ）。
 fn rendaku_first(c: char) -> Option<char> {
     match c {
@@ -2864,19 +2859,75 @@ fn is_valid_repeat(label: &str, last_fallback: &str) -> bool {
     label == last_fallback || rendaku_form(last_fallback).as_deref() == Some(label)
 }
 
-fn is_valid_kana_prediction(entry: &SourceEntry, label: &str, direct: &str) -> bool {
+/// モデル予測がひらがなユニットに対して合法的かどうかを判定する。
+///
+/// 合法的な逸脱:
+/// - は (U+306F) → ワ  (助詞。ただしマスの頭では不可)
+/// - へ (U+3078) → エ  (助詞。ただしマスの頭では不可)
+/// - う (U+3046) → ー  (長音)
+///
+/// 助詞は前の語に続けて書くので、マスの頭には来ない。`at_word_start`（[`starts_word`]
+/// で判定する）が真なら、は・へ を助詞と読む予測は通さない（ハ・ヘに戻る）。どこが
+/// マスの頭かは境界モデルが決めているので、データで直す余地は残る。
+fn is_valid_kana_prediction(
+    entry: &SourceEntry,
+    label: &str,
+    direct: &str,
+    at_word_start: bool,
+) -> bool {
     if label == direct {
         return true;
     }
     if entry.compound_len == 1 {
         match entry.cp {
-            0x306F if label == "ワ" => return true,
-            0x3078 if label == "エ" => return true,
+            0x306F if label == "ワ" => return !at_word_start,
+            0x3078 if label == "エ" => return !at_word_start,
             0x3046 if label == "ー" => return true,
             _ => {}
         }
     }
     false
+}
+
+/// 位置 `i` のユニットがマス（点字の語）の頭に来るか。`kana_text` はそこまでに
+/// 書き出したかな（`i - 1` の後のマスあけも含む）。
+///
+/// マスの頭とみなすのは次のとき:
+/// - 行頭（まだ何も書き出していない）
+/// - 直前が空白（推論したマスあけ・規則で入れたマスあけ・原文の空白）。ただし
+///   空白の前が英字の語（Inc. のように後ろに付いた半角の記号を含む）なら除く
+/// - 直前の文字が開き括弧か、読点・句点（、。）。読点・句点の後のマスあけは
+///   点字の段で入るので、かなには空白が出ない
+///
+/// 英字の後は、助詞の前でもあけることがある（英字とかなが1語ならつなぎ符で続け、
+/// 助詞は1語とは言いがたいのであける）。1語か助詞かはモデルに任せるので、英字の後の
+/// 空白はマスの頭の根拠にしない。
+///
+/// 閉じ括弧の後（「はし」は）と、半角の `!` `.` を含む文末記号の後（Yahoo!は・
+/// Inc.は）には助詞が続くので含めない。その他の記号の後は、境界モデルがマスあけを
+/// 決めるので「直前が空白」で拾える。
+fn starts_word(kana_text: &str, source_seq: &[SourceEntry], i: usize) -> bool {
+    if kana_text.is_empty() {
+        return true;
+    }
+    let mut before = source_seq[..i].iter().rev().filter(|e| !e.ctype.is_skip());
+    if kana_text.ends_with(char::is_whitespace) {
+        // 空白の前の文字（原文の空白も飛ばす）が英字なら、助詞かもしれない。
+        return !ends_latin_word(before.filter(|e| e.ctype != CharType::Space));
+    }
+    before.next().is_some_and(|prev| {
+        prev.ctype == CharType::SymbolOpen || matches!(prev.cp, 0x3001 | 0x3002)
+    })
+}
+
+/// 後ろから前へ並べた原文の文字 `rev_entries` が、英字の語で終わるか。
+///
+/// Inc. の `.` や Yahoo! の `!` のように、英字の後に付いた半角の記号は英字の語の
+/// 一部とみて飛ばす。
+fn ends_latin_word<'a>(mut rev_entries: impl Iterator<Item = &'a SourceEntry>) -> bool {
+    rev_entries
+        .find(|e| !(e.ctype.is_symbol() && is_western_runner(e.cp)))
+        .is_some_and(|e| e.ctype == CharType::Alpha)
 }
 
 /// 助数詞用小書きカタカナの判定。
@@ -3290,6 +3341,83 @@ mod tests {
         let mut scores = vec![0f32; predictor.model.n_classes() as usize];
         let (cls, _) = predictor.read_argmax(&source_seq[0], &ids, &mut scratch, &mut scores, None);
         assert_eq!(predictor.model.read_class(cls as u32), Some("ク"));
+    }
+
+    // --- マスの頭の は・へ（助詞と読まない） ---
+
+    #[test]
+    fn starts_word_at_line_start_and_after_space() {
+        let seq = to_source_seq("はし");
+        assert!(starts_word("", &seq, 0), "行頭");
+        // か れ は へ た: へ は 3 番目のユニット
+        let seq = to_source_seq("かれはへた");
+        assert!(starts_word("カレワ ", &seq, 3), "推論したマスあけの後");
+        assert!(starts_word("カレワ\u{3000}", &seq, 3), "原文の全角空白の後");
+        assert!(!starts_word("カレワ", &seq, 3), "マスあけ無しなら語の途中");
+    }
+
+    #[test]
+    fn starts_word_not_after_alpha_and_space() {
+        // 英字の後は助詞の前でもあけることがあるので、空白があってもマスの頭としない
+        let seq = to_source_seq("MOMOは");
+        assert!(!starts_word("MOMO ", &seq, 4), "推論したマスあけ");
+        let seq = to_source_seq("MOMO は");
+        assert!(!starts_word("MOMO ", &seq, 5), "原文の空白");
+        // 英字の後に付いた半角の記号も英字の語の一部
+        let seq = to_source_seq("Inc. は");
+        assert!(!starts_word("Inc. ", &seq, 5), "Inc. の後の原文の空白");
+        let seq = to_source_seq("Inc.は");
+        assert!(
+            !starts_word("Inc. ", &seq, 4),
+            "Inc. の後の推論したマスあけ"
+        );
+        // 全角の閉じ括弧は英字の語に含めない
+        let seq = to_source_seq("（Apple） はし");
+        assert!(starts_word("（Apple） ", &seq, 8));
+        // 数字の後の空白はこれまでどおりマスの頭
+        let seq = to_source_seq("3はし");
+        assert!(starts_word("3 ", &seq, 1));
+    }
+
+    #[test]
+    fn starts_word_after_open_bracket_and_punctuation() {
+        for (text, kana, i) in [
+            ("「はし」", "「", 1),
+            ("それは、はじめて", "ソレワ、", 4),
+            ("終わり。はじめ", "オワリ。", 4),
+        ] {
+            let seq = to_source_seq(text);
+            assert!(starts_word(kana, &seq, i), "{text}");
+        }
+    }
+
+    #[test]
+    fn starts_word_not_after_close_bracket_or_halfwidth_stop() {
+        // 閉じ括弧・半角の ! . の後には助詞が続く
+        for (text, kana, i) in [
+            ("「はし」は", "「ハシ」", 4),
+            ("Yahoo!は", "Yahoo!", 6),
+            ("Inc.は", "Inc.", 4),
+            ("これは", "コレ", 2),
+        ] {
+            let seq = to_source_seq(text);
+            assert!(!starts_word(kana, &seq, i), "{text}");
+        }
+    }
+
+    #[test]
+    fn particle_reading_rejected_at_word_start() {
+        let ha = &to_source_seq("は")[0];
+        let he = &to_source_seq("へ")[0];
+        assert!(is_valid_kana_prediction(ha, "ワ", "ハ", false));
+        assert!(!is_valid_kana_prediction(ha, "ワ", "ハ", true));
+        assert!(is_valid_kana_prediction(he, "エ", "ヘ", false));
+        assert!(!is_valid_kana_prediction(he, "エ", "ヘ", true));
+        // 原文どおりの読みはマスの頭でも通る
+        assert!(is_valid_kana_prediction(ha, "ハ", "ハ", true));
+        // 長音の う はマスの頭かどうかに関わらない
+        let u = &to_source_seq("う")[0];
+        assert!(is_valid_kana_prediction(u, "ー", "ウ", true));
     }
 
     #[test]

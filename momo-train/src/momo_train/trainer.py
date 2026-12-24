@@ -50,6 +50,7 @@ from .name_dict import (
 from .bracket import LABEL_CONTEXT_ONLY, tokenize_for_training
 from .bundle import LRModelBundle, SINGLE_CHAR_DICT_FILENAME
 from .exporter import export, export_float
+from .isolated import ISOLATED_WEIGHT, IsolatedWordCollector
 
 KUTOUTEN = frozenset(["。", "、", "？", "！", ".", ","])
 
@@ -594,7 +595,7 @@ def _load_sentences(tsvdata: str) -> List[List[List[str]]]:
 PRUNE_THRESHOLD = 0.01
 
 
-def _fit_ovr_batch(X, y_arr, class_chunk, use_svc, svc_params):
+def _fit_ovr_batch(X, y_arr, class_chunk, use_svc, svc_params, sample_weight=None):
     """与えられたクラス群について、それぞれ「当該クラス vs その他」の
     2値分類器を学習し、枝刈り済み sparse 重み行 + 切片を返す。
 
@@ -613,7 +614,7 @@ def _fit_ovr_batch(X, y_arr, class_chunk, use_svc, svc_params):
             clf = SGDClassifier(
                 loss="hinge", max_iter=2000, tol=1e-4, random_state=42, verbose=0
             )
-        clf.fit(X, y_bin)
+        clf.fit(X, y_bin, sample_weight=sample_weight)
         # 2値なので classes_=[0,1]、coef_[0] は正例(=当該クラス)の重み
         w = clf.coef_[0].astype(np.float32)
         w[np.abs(w) < PRUNE_THRESHOLD] = 0.0
@@ -635,6 +636,7 @@ def train(
     read_c: float | None = None,
     read_tol: float | None = None,
     far_context: str = "all",
+    isolate_words: int = 0,
     name_dict: str | None = None,
     boundary_algo: str = "gbdt",
     boundary_n_estimators: int = 300,
@@ -673,6 +675,13 @@ def train(
         0 にするので、その重みはちょうど 0 になり書き出しで語彙から落ちる。
         境界モデルは従来どおり全部の特徴量で学習する（Rust の特徴量の計算と揃える）。
 
+    出現の少ない漢字語の複製:
+        isolate_words に回数を渡すと（window=7 だけ）、読みが 1 通りで出現がその回数以下の
+        漢字語について、周りの文字を隠した複製を読みモデルの学習に足す（isolated.py）。
+        元の例と複製の重みは半分ずつ。複製の特徴量は語彙に足さず（読みの語彙は境界モデルと
+        共有する）、境界モデルの学習にも使わない。0 なら何もしない。使った回数は
+        version_info.json の isolate_words に残す。
+
     境界モデル（gbdt）の区切り:
         LightGBM はカテゴリの区切り（ビン）を学習データの一部の行から作る（ライブラリ既定は
         20 万行の抜き取り）。抜き取りは乱数の種と行数で変わるので、データを足しただけで区切りが
@@ -710,6 +719,15 @@ def train(
             f"far_context={far_context!r} は window=7 のときだけ使えます（遠い文脈を持つのは"
             f" window=7 だけ）: window={window}"
         )
+    if isolate_words < 0:
+        raise ValueError(
+            f"isolate_words は 0 以上でなければなりません: {isolate_words!r}"
+        )
+    if isolate_words and window != 7:
+        raise ValueError(
+            f"isolate_words は window=7 のときだけ使えます（window=4 では効果が見られ"
+            f"なかった）: window={window}"
+        )
 
     name_index: dict = {}
     name_dict_entries = 0
@@ -729,6 +747,7 @@ def train(
     X_dicts: List[FeatureDict] = []
     Y_read: List[str] = []
     Y_boundary: List[str] = []
+    collector = IsolatedWordCollector() if isolate_words else None
 
     for sentence in sentences:
         source_seq: List[SourceEntry] = [
@@ -752,12 +771,17 @@ def train(
         # の行は、隣接文字のbigram/trigram/kanji_run計算にはsource_seq経由で
         # 既に寄与済みだが、この行自体には読み/境界を学習させない
         # （実際の出力・マスあけはRust推論側のstrip/Atom/splice経路が別途決める）。
+        rows: List[int | None] = []
         for feat, yr, yb, raw in zip(features, y_read, y_boundary, raw_labels):
             if raw.replace(MORA_SPLIT, "") == LABEL_CONTEXT_ONLY:
+                rows.append(None)
                 continue
+            rows.append(len(X_dicts))
             X_dicts.append(feat)
             Y_read.append(yr)
             Y_boundary.append(yb)
+        if collector is not None:
+            collector.add_sentence(source_seq, raw_labels, y_read, name_flags, rows)
 
     print(f"\n📊 学習サンプル数: {len(X_dicts)}")
 
@@ -774,6 +798,24 @@ def train(
     n_read_feats = sum(1 for k in vect_read.vocabulary_ if _is_read_feature(k))
     print(f"   うち read_p* 特徴量: {n_read_feats}")
     print(f"   読みラベル種類数: {len(set(Y_read))}")
+    y_arr = np.asarray(Y_read)
+    sample_weight = None
+    if collector is not None:
+        copies = collector.build(isolate_words, window)
+        print(
+            f"   周りを隠した複製: {len(copies.words)} 語・{len(copies.features)} 件"
+            f"（読みが 1 通りで出現 {isolate_words} 回以下の漢字語）"
+        )
+        if copies.features:
+            X_copies = vect_read.transform(copies.features)
+            n_rows = X_read.shape[0]
+            X_read = vstack([X_read, X_copies]).tocsr().astype(np.float32)
+            X_read.indices = X_read.indices.astype(np.int32, copy=False)
+            X_read.indptr = X_read.indptr.astype(np.int32, copy=False)
+            y_arr = np.concatenate([y_arr, np.asarray(copies.labels)])
+            sample_weight = np.ones(X_read.shape[0])
+            sample_weight[copies.source_rows] = ISOLATED_WEIGHT
+            sample_weight[n_rows:] = ISOLATED_WEIGHT
     if far_context != "all":
         # 語彙は残し（境界 GBDT のキーは読み語彙の部分集合でなければならない）、
         # 外す列だけ 0 にする。LinearSVC の重みは学習例の線形結合なので 0 になる。
@@ -817,7 +859,6 @@ def train(
     )
     # クラスごとに「当該クラス vs その他」を並列で学習（One-vs-Rest）。
     # 密 coef_ (n_classes×n_features) を一括確保せずメモリを抑える。
-    y_arr = np.asarray(Y_read)
     classes = np.unique(y_arr)
     print(
         f"🏋️  [読みモデル] 学習中 ({algo_name}, One-vs-Rest "
@@ -832,7 +873,9 @@ def train(
     chunks = [c for c in chunks if c]
 
     results = Parallel(n_jobs=n_jobs, verbose=10)(
-        delayed(_fit_ovr_batch)(X_read, y_arr, chunk, use_svc, svc_params)
+        delayed(_fit_ovr_batch)(
+            X_read, y_arr, chunk, use_svc, svc_params, sample_weight
+        )
         for chunk in chunks
     )
 
@@ -977,6 +1020,7 @@ def train(
         version_info["read_c"] = svc_params["C"]
         version_info["read_tol"] = svc_params["tol"]
     version_info["far_context"] = far_context
+    version_info["isolate_words"] = isolate_words
     if bin_sample is not None:
         version_info["boundary_bin_sample"] = bin_sample
     bundle_buf = io.BytesIO()

@@ -1,0 +1,9 @@
+# 仮想環境
+.venv/
+
+# Sudachi の語彙辞書（100MB 超。tmp/SudachiDict から置く）
+small_lex.csv
+core_lex.csv
+
+# 中間ファイル（_paths.py の SP）
+work/

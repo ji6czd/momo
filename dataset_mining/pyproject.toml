@@ -1,0 +1,19 @@
+[project]
+name = "dataset-mining"
+version = "0.1.0"
+description = "Add your description here"
+readme = "README.md"
+authors = [{ name = "KIRIAKE Masanori", email = "seiken@rd01.net" }]
+requires-python = ">=3.14"
+dependencies = ["momors-py", "sudachidict-full>=20261015"]
+
+[project.scripts]
+dataset-mining = "dataset_mining:main"
+
+[build-system]
+requires = ["uv_build>=0.12.6,<0.13.0"]
+build-backend = "uv_build"
+
+[tool.uv.sources]
+# uv sync のときに momors-pyo3 から wheel を作る（Rust の変更は momors-pyo3 の cache-keys で拾う）
+momors-py = { path = "../momors/crates/momors-pyo3" }

@@ -6,14 +6,15 @@
 例文のファイルは1行1文。タブがあれば1列目（原文）だけを見て、`#` の行と点字の行は飛ばす。
 `--corpus` には語を拾うのに使った文章を全部渡す（フォルダなら中の *.txt を全部。UTF-8 か Shift_JIS）。
 
-NFKC でそろえ、空白・記号・注釈の括弧（[] と {}）を除いてから、8字の並びを比べる。例文と元の文の
-どちらか一方の並びの半分以上が、もう一方にもあれば「重なり」とする。元の文が例文に丸ごと入っている
-場合も拾うため、どちらか一方でよい。除いたあとで8字に満たない文は、まったく同じときだけ拾う。
-基準は chibi-yomi が学習データから評価文を除くのに使っているものと同じ。
+NFKC でそろえ、空白・記号・注釈の括弧（[] と {}）を除いてから比べる。次のどちらかなら「重なり」とする。
+  - 例文と元の文のどちらか一方の、8字の並びの半分以上が、もう一方にもある。元の文が例文に丸ごと
+    入っている場合も拾うため、どちらか一方でよい（chibi-yomi が学習データから評価文を除く基準と同じ）
+  - 15字以上が続けて一致する。長い文の一部だけを写すと、上の割合では半分に届かない
+除いたあとで8字に満たない文は、まったく同じときだけ拾う。
 
 重なった文は work/overlap.tsv に、続けて一致した字数の多い順で書く。決まり文句は短いので下に集まる。列は
   続けて一致した字数・割合・続けて一致した部分・例文の行・例文・元の文・元の文の場所
-で、1つの例文につき、いちばん重なった元の文だけを出す。重なりがあれば終了コードは 1。
+で、1つの例文につき、いちばん長く一致した元の文だけを出す。重なりがあれば終了コードは 1。
 
 「よろしくお願いします」のような決まり文句も拾うので、直すかどうかは人が決める。言い換えた文や、
 渡していない文章の写しは見つからない。
@@ -34,6 +35,7 @@ from typing import NamedTuple
 from _paths import SP
 
 GRAM = 8
+LONG_RUN = 15  # 続けて一致したら、割合が低くても拾う字数
 DROP = re.compile(r"[\W_ー]")  # 空白と記号。ー は 〜 や ― と書き分けが揺れるので除く
 BRAILLE = re.compile(r"[\u2800-\u28ff]")
 SENTENCE = re.compile(r"[^。！？!?]+[。！？!?]*")
@@ -47,7 +49,14 @@ def grams(text: str) -> set[str]:
     return {text[i : i + GRAM] for i in range(len(text) - GRAM + 1)}
 
 
+def longest_run(a: str, b: str) -> str:
+    """norm した2つの文が、続けて一致する部分のうち最も長いもの。"""
+    m = SequenceMatcher(None, a, b, autojunk=False).find_longest_match()
+    return a[m.a : m.a + m.size]
+
+
 class Hit(NamedTuple):
+    run: str  # 続けて一致した部分
     ratio: float
     source: str  # 元の文
     place: str
@@ -59,9 +68,9 @@ class Examples:
     def __init__(self, sentences: list[str]):
         self.exact: dict[str, list[int]] = defaultdict(list)
         self.index: dict[str, list[int]] = defaultdict(list)
+        self.norms = [norm(sentence) for sentence in sentences]
         self.sizes: list[int] = []
-        for k, sentence in enumerate(sentences):
-            n = norm(sentence)
+        for k, n in enumerate(self.norms):
             if n:
                 self.exact[n].append(k)
             found = grams(n)
@@ -69,18 +78,19 @@ class Examples:
             for g in found:
                 self.index[g].append(k)
 
-    def overlaps(self, sentence: str) -> dict[int, float]:
-        """元の文1つ -> {例文の番号: 割合}。割合は、短い側から見た重なり。"""
+    def overlaps(self, sentence: str) -> dict[int, tuple[str, float]]:
+        """元の文1つ -> {例文の番号: (続けて一致した部分, 割合)}。割合は、短い側から見た重なり。"""
         n = norm(sentence)
         found = grams(n)
         counts = Counter(k for g in found for k in self.index.get(g, ()))
         out = {}
         for k, count in counts.items():
             ratio = count / min(len(found), self.sizes[k])
-            if ratio >= 0.5:
-                out[k] = ratio
+            run = longest_run(self.norms[k], n)
+            if ratio >= 0.5 or len(run) >= LONG_RUN:
+                out[k] = (run, ratio)
         for k in self.exact.get(n, ()):
-            out[k] = 1.0
+            out[k] = (n, 1.0)
         return out
 
 
@@ -129,16 +139,10 @@ def read_examples(path: str) -> list[tuple[int, str]]:
     return out
 
 
-def longest_run(a: str, b: str) -> str:
-    a, b = norm(a), norm(b)
-    m = SequenceMatcher(None, a, b, autojunk=False).find_longest_match()
-    return a[m.a : m.a + m.size]
-
-
 def main() -> None:
     sys.stdout.reconfigure(encoding="utf-8")
     parser = argparse.ArgumentParser(
-        description="例文が元の文章の写しになっていないかを、8字の並びの重なりで調べる"
+        description="例文が元の文章の写しになっていないかを、8字の並びの重なりと、続けて一致した字数で調べる"
     )
     parser.add_argument("examples", help="例文のファイル（.txt か .tsv）")
     parser.add_argument(
@@ -157,17 +161,17 @@ def main() -> None:
     for path in corpus_files(args.corpus):
         for sentence, place in corpus_sentences(path):
             total += 1
-            for k, ratio in index.overlaps(sentence).items():
-                if k not in best or ratio > best[k].ratio:
-                    best[k] = Hit(ratio, sentence, place)
+            for k, (run, ratio) in index.overlaps(sentence).items():
+                old = best.get(k)
+                if old is None or (len(run), ratio) > (len(old.run), old.ratio):
+                    best[k] = Hit(run, ratio, sentence, place)
 
     with open(args.out, "w", encoding="utf-8", newline="\n") as f:
         f.write("字数\t割合\t続けて一致した部分\t行\t例文\t元の文\t場所\n")
-        rows = [(longest_run(examples[k][1], hit.source), k) for k, hit in best.items()]
-        for run, k in sorted(rows, key=lambda row: (-len(row[0]), row[1])):
-            (no, text), hit = examples[k], best[k]
+        for k, hit in sorted(best.items(), key=lambda item: (-len(item[1].run), item[0])):
+            no, text = examples[k]
             source = hit.source.replace("\t", " ")
-            f.write(f"{len(run)}\t{hit.ratio:.2f}\t{run}\t{no}\t{text}\t{source}\t{hit.place}\n")
+            f.write(f"{len(hit.run)}\t{hit.ratio:.2f}\t{hit.run}\t{no}\t{text}\t{source}\t{hit.place}\n")
 
     print(f"例文 {len(examples):,} 文を、元の文章 {total:,} 文と比べた")
     print(f"重なり {len(best):,} 文 -> {args.out}")

@@ -607,7 +607,8 @@ def _fit_ovr_batch(X, y_arr, class_chunk, use_svc, svc_params):
     for c in class_chunk:
         y_bin = (y_arr == c).astype(np.int8)
         if use_svc:
-            clf = LinearSVC(**svc_params)
+            # 特徴数が行数より多いとき（w7）は乱数を使う双対解法が選ばれるので、種を固定する
+            clf = LinearSVC(random_state=42, **svc_params)
         else:
             clf = SGDClassifier(
                 loss="hinge", max_iter=2000, tol=1e-4, random_state=42, verbose=0
@@ -919,6 +920,10 @@ def train(
             num_leaves=boundary_num_leaves,
             bin_construct_sample_cnt=bin_sample,
             random_state=42,
+            # 同じデータから同じモデルを作るため、スレッド数と集計の向きを環境任せにしない
+            deterministic=True,
+            force_row_wise=True,
+            n_jobs=4,
             verbose=-1,
         )
         model_boundary.fit(

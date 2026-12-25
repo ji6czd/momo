@@ -397,7 +397,7 @@ tasks:
     desc: Train model
     dir: momo-train
     cmds:
-      - task train
+      - task train {{if .JOBS}}JOBS={{.JOBS}}{{end}}
 
   pyo3:sync:
     desc: Copy trained model files from dataset/ to momors-pyo3 crate

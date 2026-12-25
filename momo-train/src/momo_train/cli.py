@@ -74,16 +74,6 @@ def main():
         "使わない。境界モデルには影響しない",
     )
     trainer_parser.add_argument(
-        "--isolate-words",
-        dest="isolate_words",
-        type=int,
-        default=0,
-        metavar="N",
-        help="読みが 1 通りで出現が N 回以下の漢字語について、周りの文字を隠した複製を"
-        "読みモデルの学習に足す（window=7 だけ。元の例と重みを半分ずつ。既定は 0 で使わない）。"
-        "境界モデルには影響しない",
-    )
-    trainer_parser.add_argument(
         "--jobs",
         type=int,
         default=4,
@@ -145,11 +135,6 @@ def main():
     if args.command == "train" and args.far_context != "all" and args.window != 7:
         parser.error("--far-context は --window 7 のときだけ使えます")
 
-    if args.command == "train" and args.isolate_words < 0:
-        parser.error("--isolate-words は 0 以上で指定してください")
-    if args.command == "train" and args.isolate_words and args.window != 7:
-        parser.error("--isolate-words は --window 7 のときだけ使えます")
-
     if args.command == "createdata":
         out = args.raw.rsplit("_", 1)[0] + "_data.tsv"
         try:
@@ -169,7 +154,6 @@ def main():
             read_c=args.read_c,
             read_tol=args.read_tol,
             far_context=args.far_context,
-            isolate_words=args.isolate_words,
             name_dict=args.name_dict,
             boundary_algo=args.boundary_algo,
             boundary_n_estimators=args.boundary_n_estimators,

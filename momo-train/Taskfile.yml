@@ -25,13 +25,11 @@ tasks:
   # 乱数の種や行数で区切りが変わり、データを足しただけで境界の出力が揺れる）。
   # small の境界モデルは速さを優先して木 100 本・葉 23 のまま（2026-12-15 に決定。
   # 150 本・葉 31 にすると dev の境界誤りは 273→237 に減るが、推論が 44% 遅くなる）。
-  # large は、読みが 1 通りで出現 5 回以下の漢字語に、周りを隠した複製を足して学習する
-  # （--isolate-words 5、2026-12-25）。small では効果が見られなかったので使わない。
   train:
     desc: Train the model (Python)
     deps: [createdata]
     cmds:
-      - uv run trainer train --tsv '{{.DATASET_DIR}}/basic_data.tsv' --name-dict '{{.DATASET_DIR}}/person_name_dic.tsv' --window 7 --jobs {{.JOBS}} --boundary-n-estimators 200 --far-context kanji --isolate-words 5
+      - uv run trainer train --tsv '{{.DATASET_DIR}}/basic_data.tsv' --name-dict '{{.DATASET_DIR}}/person_name_dic.tsv' --window 7 --jobs {{.JOBS}} --boundary-n-estimators 200 --far-context kanji
       - uv run python -m momo_train.exporter '{{.DATASET_DIR}}/basic_data_7.zip' '{{.DATASET_DIR}}/basic_data_7_compact.mbm' --prune-threshold 0.03
       - uv run trainer train --tsv '{{.DATASET_DIR}}/basic_data.tsv' --name-dict '{{.DATASET_DIR}}/person_name_dic.tsv' --window 4 --jobs {{.JOBS}} --boundary-n-estimators 100 --boundary-num-leaves 23
 

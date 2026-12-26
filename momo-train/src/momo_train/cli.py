@@ -1,3 +1,4 @@
+import math
 import sys
 import argparse
 from importlib.metadata import version
@@ -74,6 +75,16 @@ def main():
         "使わない。境界モデルには影響しない",
     )
     trainer_parser.add_argument(
+        "--fragment-weight",
+        dest="fragment_weight",
+        type=float,
+        default=0.0,
+        metavar="W",
+        help="文をマスあけや句読点で区切った一片を、それだけの短い入力とみなして、重み W で"
+        "読みモデルの学習に足す（元の例の重みは 1。比較で良かったのは 0.25。既定は 0 で"
+        "使わない）。境界モデルには影響しない",
+    )
+    trainer_parser.add_argument(
         "--jobs",
         type=int,
         default=4,
@@ -135,6 +146,11 @@ def main():
     if args.command == "train" and args.far_context != "all" and args.window != 7:
         parser.error("--far-context は --window 7 のときだけ使えます")
 
+    if args.command == "train" and not (
+        math.isfinite(args.fragment_weight) and args.fragment_weight >= 0
+    ):
+        parser.error("--fragment-weight は 0 以上の数で指定してください")
+
     if args.command == "createdata":
         out = args.raw.rsplit("_", 1)[0] + "_data.tsv"
         try:
@@ -154,6 +170,7 @@ def main():
             read_c=args.read_c,
             read_tol=args.read_tol,
             far_context=args.far_context,
+            fragment_weight=args.fragment_weight,
             name_dict=args.name_dict,
             boundary_algo=args.boundary_algo,
             boundary_n_estimators=args.boundary_n_estimators,

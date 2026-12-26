@@ -1,5 +1,6 @@
 import io
 import json
+import math
 import os
 import unicodedata
 import zipfile
@@ -50,6 +51,7 @@ from .name_dict import (
 from .bracket import LABEL_CONTEXT_ONLY, tokenize_for_training
 from .bundle import LRModelBundle, SINGLE_CHAR_DICT_FILENAME
 from .exporter import export, export_float
+from .fragments import FragmentCollector
 
 KUTOUTEN = frozenset(["。", "、", "？", "！", ".", ","])
 
@@ -594,7 +596,7 @@ def _load_sentences(tsvdata: str) -> List[List[List[str]]]:
 PRUNE_THRESHOLD = 0.01
 
 
-def _fit_ovr_batch(X, y_arr, class_chunk, use_svc, svc_params):
+def _fit_ovr_batch(X, y_arr, class_chunk, use_svc, svc_params, sample_weight=None):
     """与えられたクラス群について、それぞれ「当該クラス vs その他」の
     2値分類器を学習し、枝刈り済み sparse 重み行 + 切片を返す。
 
@@ -613,7 +615,7 @@ def _fit_ovr_batch(X, y_arr, class_chunk, use_svc, svc_params):
             clf = SGDClassifier(
                 loss="hinge", max_iter=2000, tol=1e-4, random_state=42, verbose=0
             )
-        clf.fit(X, y_bin)
+        clf.fit(X, y_bin, sample_weight=sample_weight)
         # 2値なので classes_=[0,1]、coef_[0] は正例(=当該クラス)の重み
         w = clf.coef_[0].astype(np.float32)
         w[np.abs(w) < PRUNE_THRESHOLD] = 0.0
@@ -635,6 +637,7 @@ def train(
     read_c: float | None = None,
     read_tol: float | None = None,
     far_context: str = "all",
+    fragment_weight: float = 0.0,
     name_dict: str | None = None,
     boundary_algo: str = "gbdt",
     boundary_n_estimators: int = 300,
@@ -672,6 +675,13 @@ def train(
         （features.far_context_excluded）。語彙はそのまま残し、外す列を学習行列で
         0 にするので、その重みはちょうど 0 になり書き出しで語彙から落ちる。
         境界モデルは従来どおり全部の特徴量で学習する（Rust の特徴量の計算と揃える）。
+
+    一片の学習:
+        fragment_weight に 0 より大きい重みを渡すと、文をマスあけや句読点で区切った一片を、
+        それだけの短い入力とみなして読みモデルの学習に足す（fragments.py）。元の例の重みは
+        1 のままで、一片の重みは fragment_weight × 出てきた回数。一片の特徴量は語彙に足さず
+        （読みの語彙は境界モデルと共有する）、境界モデルの学習にも使わない。0 なら何もしない。
+        使った重みは version_info.json の fragment_weight に残す。
 
     境界モデル（gbdt）の区切り:
         LightGBM はカテゴリの区切り（ビン）を学習データの一部の行から作る（ライブラリ既定は
@@ -711,6 +721,11 @@ def train(
             f" window=7 だけ）: window={window}"
         )
 
+    if not (math.isfinite(fragment_weight) and fragment_weight >= 0):
+        raise ValueError(
+            f"fragment_weight は 0 以上の数でなければなりません: {fragment_weight!r}"
+        )
+
     name_index: dict = {}
     name_dict_entries = 0
     name_dict_path = name_dict
@@ -729,6 +744,7 @@ def train(
     X_dicts: List[FeatureDict] = []
     Y_read: List[str] = []
     Y_boundary: List[str] = []
+    fragments = FragmentCollector() if fragment_weight > 0 else None
 
     for sentence in sentences:
         source_seq: List[SourceEntry] = [
@@ -758,6 +774,8 @@ def train(
             X_dicts.append(feat)
             Y_read.append(yr)
             Y_boundary.append(yb)
+        if fragments is not None:
+            fragments.add_sentence(source_seq, raw_labels, y_read)
 
     print(f"\n📊 学習サンプル数: {len(X_dicts)}")
 
@@ -774,6 +792,23 @@ def train(
     n_read_feats = sum(1 for k in vect_read.vocabulary_ if _is_read_feature(k))
     print(f"   うち read_p* 特徴量: {n_read_feats}")
     print(f"   読みラベル種類数: {len(set(Y_read))}")
+    y_arr = np.asarray(Y_read)
+    sample_weight = None
+    if fragments is not None:
+        examples = fragments.build(window, name_index)
+        print(
+            f"   一片: {len(fragments)} 種（のべ {fragments.total()}）・"
+            f"{len(examples.features)} 行（重み {fragment_weight:g} × 回数）"
+        )
+        if examples.features:
+            sample_weight = np.concatenate(
+                [np.ones(X_read.shape[0]), fragment_weight * np.array(examples.counts)]
+            )
+            X_read = vstack([X_read, vect_read.transform(examples.features)]).tocsr()
+            X_read.data = X_read.data.astype(np.float32, copy=False)
+            X_read.indices = X_read.indices.astype(np.int32, copy=False)
+            X_read.indptr = X_read.indptr.astype(np.int32, copy=False)
+            y_arr = np.concatenate([y_arr, np.asarray(examples.labels)])
     if far_context != "all":
         # 語彙は残し（境界 GBDT のキーは読み語彙の部分集合でなければならない）、
         # 外す列だけ 0 にする。LinearSVC の重みは学習例の線形結合なので 0 になる。
@@ -817,7 +852,6 @@ def train(
     )
     # クラスごとに「当該クラス vs その他」を並列で学習（One-vs-Rest）。
     # 密 coef_ (n_classes×n_features) を一括確保せずメモリを抑える。
-    y_arr = np.asarray(Y_read)
     classes = np.unique(y_arr)
     print(
         f"🏋️  [読みモデル] 学習中 ({algo_name}, One-vs-Rest "
@@ -832,7 +866,9 @@ def train(
     chunks = [c for c in chunks if c]
 
     results = Parallel(n_jobs=n_jobs, verbose=10)(
-        delayed(_fit_ovr_batch)(X_read, y_arr, chunk, use_svc, svc_params)
+        delayed(_fit_ovr_batch)(
+            X_read, y_arr, chunk, use_svc, svc_params, sample_weight
+        )
         for chunk in chunks
     )
 
@@ -977,6 +1013,7 @@ def train(
         version_info["read_c"] = svc_params["C"]
         version_info["read_tol"] = svc_params["tol"]
     version_info["far_context"] = far_context
+    version_info["fragment_weight"] = fragment_weight
     if bin_sample is not None:
         version_info["boundary_bin_sample"] = bin_sample
     bundle_buf = io.BytesIO()

@@ -85,8 +85,30 @@ pub(crate) enum FloatBoundary {
 /// version 0x07 で自前の `cat_vocab` を廃止した。カテゴリカル `(column, code)` は
 /// 統合語彙テーブル（`model.rs`/`float_model.rs`）が持ち、スコア計算時に
 /// `resolve` クロージャ経由で受け取る。
+///
+/// スコアの求め方は 2 通りあり、結果はビット単位で同じ（ロード時に選ぶ）:
+///
+/// - 葉が [`MAX_MASK_LEAVES`] 枚以下の木だけのモデルは [`LeafMasks`]。今のモデルは全部これ。
+/// - それより葉の多い木があるモデルは [`TreeWalk`]。木を根から辿る。
 #[derive(Debug)]
 pub(crate) struct TreeEnsemble {
+    eval: TreeEval,
+    #[cfg(feature = "diagnostics")]
+    stats: Box<TreeStats>,
+}
+
+#[derive(Debug)]
+enum TreeEval {
+    LeafMasks(LeafMasks),
+    Walk(TreeWalk),
+}
+
+/// 列ごとのコード（その列に当たる特徴量が無い位置では `None`）。
+type ColumnCodes = [Option<u32>; MAX_BOUNDARY_CAT_COLUMNS];
+
+/// 木を根から葉まで辿ってスコアを求める表現。
+#[derive(Debug)]
+struct TreeWalk {
     /// 全木のノードを連結した圧縮表現（下記のワード配置）。
     words: Vec<u32>,
     /// 各木の根の `words` 内インデックス。
@@ -104,8 +126,202 @@ struct ColumnIndex {
     splits: Vec<u32>,
 }
 
+impl TreeEnsemble {
+    pub(crate) fn new(trees: Vec<TreeNode>) -> Self {
+        let eval = if trees.iter().all(|t| t.n_leaves() <= MAX_MASK_LEAVES) {
+            TreeEval::LeafMasks(LeafMasks::new(&trees))
+        } else {
+            TreeEval::Walk(TreeWalk::new(&trees))
+        };
+        Self {
+            eval,
+            #[cfg(feature = "diagnostics")]
+            stats: Box::new(TreeStats::new(&trees)),
+        }
+    }
+
+    /// 木の統計（診断用）。
+    #[cfg(feature = "diagnostics")]
+    pub(crate) fn stats(&self) -> TreeStats {
+        (*self.stats).clone()
+    }
+
+    /// 全木のリーフ値の合計を、列コード表から計算する。
+    fn sum_trees(&self, col_codes: &ColumnCodes) -> f32 {
+        match &self.eval {
+            TreeEval::LeafMasks(m) => m.sum_trees(col_codes),
+            TreeEval::Walk(w) => w.sum_trees(col_codes),
+        }
+    }
+}
+
 // ============================================================
-// 木の圧縮表現と反転索引
+// 葉のマスク（QuickScorer 型）
+// ============================================================
+//
+// 木を辿ると、1 文字で全木の 2,400 ノード（w7・200 本）を訪れる。ところがその大半は
+// 「コードが cats に無い」ので右へ進むだけで、コードが cats にある split は全木で
+// 平均 320 個しかない。そこで木は辿らず、cats にある split だけを処理する。
+//
+// 木ごとに「まだ行ける葉」を 1 枚 1 ビットで持ち、右の子の葉から先に番号を付けておく。
+// 最初は全部のビットを立て、左へ進む split ごとに、行けなくなる右の子の葉を消す。
+// 残ったうち番号の一番小さい葉が、木を辿って着く葉になる:
+//
+// - 着く葉そのものは消えない（消すのは、左へ進む split の右側だけ）。
+// - それより番号の小さい葉は必ず消える。着く葉と分かれる split では着く葉が左側に
+//   いる（＝左へ進んだ）ので、その右側として消されている。
+//
+// 通らない split の分も消すが、着く葉は消えないので結果は変わらない。参考:
+// Lucchese ほか "QuickScorer: a Fast Algorithm to Rank Documents with Additive
+// Ensembles of Regression Trees" (SIGIR 2015)。あちらは条件が偽の split を処理する。
+
+/// マスク 1 個（u32）で表せる葉の数。
+const MAX_MASK_LEAVES: usize = u32::BITS as usize;
+
+/// 葉のマスクをスタックに置ける木の数の上限（これを超えると Vec）。
+const STACK_TREES: usize = 256;
+
+/// 木 `tree` で左へ進んだとき、行ける葉として残るもの。
+#[derive(Debug, Clone, Copy)]
+struct MaskEntry {
+    tree: u32,
+    keep: u32,
+}
+
+/// 葉のマスクでスコアを求める表現。
+#[derive(Debug)]
+struct LeafMasks {
+    columns: Vec<MaskColumn>,
+    /// 木ごとの葉の値。右の子の葉から先に並べる。
+    leaves: Vec<[f32; MAX_MASK_LEAVES]>,
+}
+
+/// 1 列ぶんの索引。`codes[i]`（昇順・重複なし）のときに左へ進む split が
+/// `entries[starts[i]..starts[i + 1]]`。
+#[derive(Debug, Default)]
+struct MaskColumn {
+    codes: Vec<u32>,
+    starts: Vec<u32>,
+    entries: Vec<MaskEntry>,
+    /// この列が欠損のときに左へ進む split（`default_left`）。
+    missing: Vec<MaskEntry>,
+}
+
+impl LeafMasks {
+    /// `trees` の葉はどれも [`MAX_MASK_LEAVES`] 枚以下であること。
+    fn new(trees: &[TreeNode]) -> Self {
+        let mut leaves = Vec::with_capacity(trees.len());
+        let mut splits = vec![Vec::new(); MAX_BOUNDARY_CAT_COLUMNS];
+        let mut columns: Vec<MaskColumn> = (0..MAX_BOUNDARY_CAT_COLUMNS)
+            .map(|_| MaskColumn::default())
+            .collect();
+        for (t, root) in trees.iter().enumerate() {
+            let mut values = Vec::with_capacity(MAX_MASK_LEAVES);
+            Self::collect(root, t as u32, &mut values, &mut splits, &mut columns);
+            let mut padded = [0f32; MAX_MASK_LEAVES];
+            padded[..values.len()].copy_from_slice(&values);
+            leaves.push(padded);
+        }
+        for (col, mut splits) in columns.iter_mut().zip(splits) {
+            splits.sort_unstable_by_key(|&(code, e): &(u32, MaskEntry)| (code, e.tree));
+            for (code, e) in splits {
+                if col.codes.last() != Some(&code) {
+                    col.codes.push(code);
+                    col.starts.push(col.entries.len() as u32);
+                } else if let Some(last) = col.entries.last_mut()
+                    && last.tree == e.tree
+                {
+                    // 同じコードで左へ進む split が同じ木に複数あれば 1 つにまとめる
+                    last.keep &= e.keep;
+                    continue;
+                }
+                col.entries.push(e);
+            }
+            col.starts.push(col.entries.len() as u32);
+            // 常駐するので、伸長で余った容量を返す
+            col.codes.shrink_to_fit();
+            col.starts.shrink_to_fit();
+            col.entries.shrink_to_fit();
+        }
+        Self { columns, leaves }
+    }
+
+    /// 葉に番号を付けながら、split ごとのマスクを `splits`（列ごとの `(コード, マスク)`）と
+    /// `columns` の `missing` に集める。
+    fn collect(
+        node: &TreeNode,
+        tree: u32,
+        values: &mut Vec<f32>,
+        splits: &mut [Vec<(u32, MaskEntry)>],
+        columns: &mut [MaskColumn],
+    ) {
+        match node {
+            TreeNode::Leaf { value } => values.push(*value),
+            TreeNode::Split {
+                column,
+                default_left,
+                cats,
+                left,
+                right,
+            } => {
+                let start = values.len();
+                Self::collect(right, tree, values, splits, columns);
+                let end = values.len();
+                Self::collect(left, tree, values, splits, columns);
+                // 右の子の葉 start..end を消すマスク。左の子に 1 枚はあるので end < 32
+                let removed = ((1u32 << end) - 1) & !((1u32 << start) - 1);
+                let entry = MaskEntry {
+                    tree,
+                    keep: !removed,
+                };
+                let column = *column as usize;
+                splits[column].extend(cats.iter().map(|&code| (code, entry)));
+                if *default_left {
+                    columns[column].missing.push(entry);
+                }
+            }
+        }
+    }
+
+    fn sum_trees(&self, col_codes: &ColumnCodes) -> f32 {
+        let n_trees = self.leaves.len();
+        let mut stack_buf = [u32::MAX; STACK_TREES];
+        let mut heap_buf: Vec<u32>;
+        let live: &mut [u32] = if n_trees <= STACK_TREES {
+            &mut stack_buf[..n_trees]
+        } else {
+            heap_buf = vec![u32::MAX; n_trees];
+            &mut heap_buf[..]
+        };
+        for (col, code) in self.columns.iter().zip(col_codes) {
+            for e in col.left_splits(*code) {
+                live[e.tree as usize] &= e.keep;
+            }
+        }
+        self.leaves
+            .iter()
+            .zip(live.iter())
+            .map(|(values, live)| values[live.trailing_zeros() as usize])
+            .sum()
+    }
+}
+
+impl MaskColumn {
+    /// この列のコードが `code` のときに左へ進む split。
+    #[inline]
+    fn left_splits(&self, code: Option<u32>) -> &[MaskEntry] {
+        let Some(code) = code else {
+            return &self.missing;
+        };
+        match self.codes.binary_search(&code) {
+            Ok(i) => &self.entries[self.starts[i] as usize..self.starts[i + 1] as usize],
+            Err(_) => &[],
+        }
+    }
+}
+
+// ============================================================
+// 木の圧縮表現と反転索引（葉の多い木があるモデル用）
 // ============================================================
 //
 // ファイル形式（`Box<TreeNode>` 再帰列・split ごとの cats 配列）は変えず、ロード時に
@@ -161,16 +377,50 @@ impl Default for TreeStats {
     }
 }
 
-impl TreeEnsemble {
+#[cfg(feature = "diagnostics")]
+impl TreeStats {
+    fn new(trees: &[TreeNode]) -> Self {
+        let mut st = Self {
+            n_trees: trees.len(),
+            ..Default::default()
+        };
+        for t in trees {
+            st.add(t, 0);
+        }
+        st
+    }
+
+    fn add(&mut self, node: &TreeNode, depth: usize) {
+        self.max_depth = self.max_depth.max(depth);
+        match node {
+            TreeNode::Leaf { .. } => self.n_leaves += 1,
+            TreeNode::Split {
+                column,
+                cats,
+                left,
+                right,
+                ..
+            } => {
+                self.n_splits += 1;
+                self.cats_total += cats.len();
+                self.splits_per_column[*column as usize] += 1;
+                self.add(left, depth + 1);
+                self.add(right, depth + 1);
+            }
+        }
+    }
+}
+
+impl TreeWalk {
     /// パース済みの再帰木を圧縮表現＋反転索引へ詰め直す。
-    pub(crate) fn new(trees: Vec<TreeNode>) -> Self {
+    fn new(trees: &[TreeNode]) -> Self {
         let mut words = Vec::new();
         let mut roots = Vec::with_capacity(trees.len());
         let mut columns: Vec<ColumnIndex> = (0..MAX_BOUNDARY_CAT_COLUMNS)
             .map(|_| ColumnIndex::default())
             .collect();
         let mut n_splits = 0u32;
-        for t in &trees {
+        for t in trees {
             roots.push(words.len() as u32);
             Self::emit(t, &mut words, &mut n_splits, &mut columns);
         }
@@ -233,46 +483,8 @@ impl TreeEnsemble {
         }
     }
 
-    /// 木の統計（診断用）。
-    #[cfg(feature = "diagnostics")]
-    pub(crate) fn stats(&self) -> TreeStats {
-        let mut st = TreeStats {
-            n_trees: self.roots.len(),
-            n_splits: self.n_splits,
-            ..Default::default()
-        };
-        for (c, col) in self.columns.iter().enumerate() {
-            st.cats_total += col.codes.len();
-            // 列ごとの split 数: この列に現れる split id の種類数
-            let mut ids: Vec<u32> = col.splits.clone();
-            ids.sort_unstable();
-            ids.dedup();
-            st.splits_per_column[c] = ids.len();
-        }
-        for &r in &self.roots {
-            self.walk_stats(r as usize, 0, &mut st);
-        }
-        st
-    }
-
-    #[cfg(feature = "diagnostics")]
-    fn walk_stats(&self, i: usize, depth: usize, st: &mut TreeStats) {
-        let header = self.words[i];
-        st.max_depth = st.max_depth.max(depth);
-        if header & LEAF_FLAG != 0 {
-            st.n_leaves += 1;
-            return;
-        }
-        self.walk_stats(i + 2, depth + 1, st);
-        self.walk_stats(self.words[i + 1] as usize, depth + 1, st);
-    }
-
     /// 列ごとのコードから「左へ進む split」のビット集合を `bits` に作る。
-    fn build_membership(
-        &self,
-        col_codes: &[Option<u32>; MAX_BOUNDARY_CAT_COLUMNS],
-        bits: &mut [u32],
-    ) {
+    fn build_membership(&self, col_codes: &ColumnCodes, bits: &mut [u32]) {
         bits.fill(0);
         for (col, code) in self.columns.iter().zip(col_codes) {
             let Some(code) = *code else { continue };
@@ -317,7 +529,7 @@ impl TreeEnsemble {
     }
 
     /// 全木のリーフ値の合計を、列コード表から計算する。
-    fn sum_trees(&self, col_codes: &[Option<u32>; MAX_BOUNDARY_CAT_COLUMNS]) -> f32 {
+    fn sum_trees(&self, col_codes: &ColumnCodes) -> f32 {
         let n_words = self.n_splits.div_ceil(32);
         let mut stack_buf = [0u32; STACK_BITSET_WORDS];
         let mut heap_buf: Vec<u32>;
@@ -354,6 +566,16 @@ pub(crate) enum TreeNode {
         left: Box<TreeNode>,
         right: Box<TreeNode>,
     },
+}
+
+impl TreeNode {
+    /// この節から下の葉の数。
+    fn n_leaves(&self) -> usize {
+        match self {
+            TreeNode::Leaf { .. } => 1,
+            TreeNode::Split { left, right, .. } => left.n_leaves() + right.n_leaves(),
+        }
+    }
 }
 
 // ============================================================
@@ -705,6 +927,69 @@ mod tests {
                     cat: Some((col, code)),
                 })
         }
+    }
+
+    /// 簡単な線形合同法の乱数（テストを毎回同じにするため）。
+    struct Rng(u32);
+
+    impl Rng {
+        fn below(&mut self, n: u32) -> u32 {
+            self.0 = self.0.wrapping_mul(1_103_515_245).wrapping_add(12345);
+            (self.0 >> 16) % n
+        }
+    }
+
+    /// 葉が `n_leaves` 枚の、形も条件もでたらめな木。列は 0..4、コードは 0..8。
+    fn random_tree(rng: &mut Rng, n_leaves: u32) -> TreeNode {
+        if n_leaves == 1 {
+            return leaf(rng.below(2000) as f32 / 1000.0 - 1.0);
+        }
+        let n_left = 1 + rng.below(n_leaves - 1);
+        TreeNode::Split {
+            column: rng.below(4),
+            default_left: rng.below(3) == 0,
+            cats: (0..8).filter(|_| rng.below(3) == 0).collect(),
+            left: Box::new(random_tree(rng, n_left)),
+            right: Box::new(random_tree(rng, n_leaves - n_left)),
+        }
+    }
+
+    #[test]
+    fn leaf_masks_match_tree_walk() {
+        let mut rng = Rng(1);
+        // 300 本はスタックに置ける木の数を超える場合
+        for (n_models, n_trees) in [(100, 20), (2, 300)] {
+            for _ in 0..n_models {
+                let mut trees = vec![random_tree(&mut rng, MAX_MASK_LEAVES as u32)];
+                for _ in 0..n_trees {
+                    let n_leaves = 1 + rng.below(MAX_MASK_LEAVES as u32);
+                    trees.push(random_tree(&mut rng, n_leaves));
+                }
+                let masks = LeafMasks::new(&trees);
+                let walk = TreeWalk::new(&trees);
+                for _ in 0..50 {
+                    let mut codes: ColumnCodes = [None; MAX_BOUNDARY_CAT_COLUMNS];
+                    for c in &mut codes[..4] {
+                        // 8・9 はどの split の cats にも無いコード
+                        *c = (rng.below(4) != 0).then(|| rng.below(10));
+                    }
+                    assert_eq!(
+                        masks.sum_trees(&codes).to_bits(),
+                        walk.sum_trees(&codes).to_bits()
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn trees_with_many_leaves_fall_back_to_walk() {
+        let mut rng = Rng(2);
+        let max = MAX_MASK_LEAVES as u32;
+        let small = tree(vec![random_tree(&mut rng, max)]);
+        assert!(matches!(small.eval, TreeEval::LeafMasks(_)));
+        let large = tree(vec![leaf(0.0), random_tree(&mut rng, max + 1)]);
+        assert!(matches!(large.eval, TreeEval::Walk(_)));
     }
 
     #[test]

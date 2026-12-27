@@ -310,8 +310,7 @@ impl Default for MomoModel {
 // ============================================================
 
 impl WeightModel for MomoModel {
-    /// int32 で加算してから、最後にクラスごとの scale を掛ける
-    /// （量子化前の挙動・性能を変えないため、既存のロジックをそのまま維持する）。
+    /// int32 で加算し、スコアを取り出すときにクラスごとの scale を掛ける。
     type Scratch = Vec<i32>;
 
     fn load(path: &std::path::Path) -> Result<Self> {
@@ -364,7 +363,7 @@ impl WeightModel for MomoModel {
         std::mem::take(&mut self.single_char_dict)
     }
 
-    fn compute_read_scores(&self, feat_ids: &[u32], int_scores: &mut Vec<i32>, scores: &mut [f32]) {
+    fn accumulate_read(&self, feat_ids: &[u32], int_scores: &mut Vec<i32>) {
         let acc = &mut int_scores[..];
 
         // 密な列（非ゼロがクラス数の半分以上）と疎な列に分ける。密な列の id は
@@ -419,7 +418,14 @@ impl WeightModel for MomoModel {
         for &feat_id in sparse_ids[..n_sparse].iter().chain(&overflow) {
             self.add_column(feat_id, acc);
         }
+    }
 
+    #[inline]
+    fn read_score(&self, acc: &Vec<i32>, cls: usize) -> f32 {
+        self.intercept_read[cls] + (acc[cls] as f32) * self.read_scale[cls]
+    }
+
+    fn fill_read_scores(&self, acc: &Vec<i32>, scores: &mut [f32]) {
         for ((score, &acc), (&intercept, &scale)) in scores
             .iter_mut()
             .zip(acc.iter())

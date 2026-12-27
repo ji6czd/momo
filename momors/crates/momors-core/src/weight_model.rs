@@ -24,11 +24,11 @@ use crate::name_dict::NameIndex;
 /// クレート外からは実質到達不能（`Predictor<M: WeightModel>` の境界として
 /// 内部的に必要なだけで、外部に実装させることは想定していない）。
 pub trait WeightModel: Sized {
-    /// `compute_read_scores` が使うスクラッチバッファの型。
+    /// 読みモデルの重みをクラスごとに足し込むバッファの型。
     ///
-    /// 量子化モデル (`MomoModel`) は int32 で加算してから最後にクラスごとの
-    /// scale を掛けるため `Vec<i32>` を持つ。非量子化モデル (`FloatMomoModel`)
-    /// は f32 のまま `scores` に直接加算できるためスクラッチが不要 (`()`)。
+    /// 量子化モデル (`MomoModel`) は int32 で足し、scale と intercept は
+    /// [`Self::read_score`] で掛け足しするので `Vec<i32>`。非量子化モデル
+    /// (`FloatMomoModel`) は intercept に f32 のまま足していくので `Vec<f32>`。
     type Scratch;
 
     /// ファイルパスからモデルを読み込む。
@@ -37,7 +37,7 @@ pub trait WeightModel: Sized {
     /// バイト列からモデルを読み込む (WASM / インメモリ用)。
     fn load_from_bytes(bytes: &[u8]) -> Result<Self>;
 
-    /// `compute_read_scores` 用のスクラッチバッファを新規作成する。
+    /// [`Self::accumulate_read`] 用のバッファを新規作成する。
     fn new_scratch(&self) -> Self::Scratch;
 
     fn n_classes(&self) -> u32;
@@ -69,19 +69,38 @@ pub trait WeightModel: Sized {
     /// 単一文字辞書を所有権ごと取り出す（`Predictor::load` が一度だけ呼ぶ）。
     fn take_single_char_dict(&mut self) -> Vec<(char, Vec<String>)>;
 
-    /// `scores[cls]` を「intercept + 特徴量重みの合計」で上書きする。
+    /// 特徴量の重みをクラスごとに足し合わせ、`scratch` を上書きする。
     ///
-    /// `scores.len()` は `n_classes()` と一致していること。
+    /// スコアは [`Self::read_score`]（1 クラス）か [`Self::fill_read_scores`]
+    /// （全クラス）で取り出す。候補の読みが決まっている文字では全クラスの
+    /// スコアは要らないので、加算と取り出しを分けてある。
+    fn accumulate_read(&self, feat_ids: &[u32], scratch: &mut Self::Scratch);
+
+    /// [`Self::accumulate_read`] 済みの `scratch` から、クラス `cls` のスコア
+    /// （intercept + 特徴量重みの合計）を求める。
+    fn read_score(&self, scratch: &Self::Scratch, cls: usize) -> f32;
+
+    /// [`Self::accumulate_read`] 済みの `scratch` から、全クラスのスコアを `scores` に書く。
+    ///
+    /// `scores.len()` は `n_classes()` と一致していること。値は
+    /// [`Self::read_score`] とビット単位で一致する。
+    fn fill_read_scores(&self, scratch: &Self::Scratch, scores: &mut [f32]);
+
+    /// 全クラスのスコアを一度に計算する（診断・計測用）。
+    #[cfg(any(test, feature = "diagnostics"))]
     fn compute_read_scores(
         &self,
         feat_ids: &[u32],
         scratch: &mut Self::Scratch,
         scores: &mut [f32],
-    );
+    ) {
+        self.accumulate_read(feat_ids, scratch);
+        self.fill_read_scores(scratch, scores);
+    }
 
     /// 境界モデルの生スコア (sigmoid 前) を計算する。
     ///
-    /// 読みモデルのスコア計算 (`compute_read_scores`) と違い、事前に解決した
+    /// 読みモデルのスコア計算 (`accumulate_read`) と違い、事前に解決した
     /// 語彙IDではなく生の `FeatureKey` を受け取る。線形実装は内部で
     /// `vocab_find` を都度呼ぶが、GBDT（カテゴリカル特徴量）実装は読みモデルと
     /// 別の語彙空間を持つため、そもそも共有 `feat_ids` に解決する意味がない

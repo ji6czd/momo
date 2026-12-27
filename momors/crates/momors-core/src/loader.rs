@@ -577,11 +577,11 @@ pub(crate) fn read_labels<R: Read>(
 /// 値配列 `data` は呼び出し側が読む。`.mbm` は int8、`.mbmf` は float32 と
 /// 型が違うだけで、ここまでのレイアウトは両者で完全に同一のため共有する。
 ///
-/// 返す値は推論時 ([`WeightModel::compute_read_scores`]) に範囲チェック無しで
+/// 返す値は推論時 ([`WeightModel::accumulate_read`]) に範囲チェック無しで
 /// 配列添字として使われる。壊れたファイルによる範囲外アクセス panic を防ぐため、
 /// ここで整合性を検証してから返す。
 ///
-/// [`WeightModel::compute_read_scores`]: crate::weight_model::WeightModel::compute_read_scores
+/// [`WeightModel::accumulate_read`]: crate::weight_model::WeightModel::accumulate_read
 pub(crate) fn read_csc_structure<R: Read>(
     reader: &mut R,
     n_classes: u32,

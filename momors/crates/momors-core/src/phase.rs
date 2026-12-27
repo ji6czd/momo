@@ -28,10 +28,16 @@ pub enum Phase {
     Finalize,
     /// 読みの別推論器（BERT など、[`crate::SlotReader`]）による 1 行ぶんの推論。
     SlotReader,
+    /// [`Phase::Read`] の内訳: 特徴量ごとの重みの加算 (`accumulate_read`)。
+    ReadSum,
+    /// [`Phase::Read`] の内訳: 全クラスのスコアを f32 に直す (`fill_read_scores`)。
+    ReadFill,
+    /// [`Phase::Read`] の内訳: クラスを選ぶ (argmax)。
+    ReadPick,
 }
 
 /// 段階の数（[`Phase`] のバリアント数）。
-pub const N_PHASES: usize = 10;
+pub const N_PHASES: usize = 13;
 
 /// 段階名（[`Phase`] の順）。
 pub const PHASE_NAMES: [&str; N_PHASES] = [
@@ -45,6 +51,9 @@ pub const PHASE_NAMES: [&str; N_PHASES] = [
     "boundary",
     "finalize",
     "slot_reader",
+    "read_sum",
+    "read_fill",
+    "read_pick",
 ];
 
 #[cfg(feature = "diagnostics")]

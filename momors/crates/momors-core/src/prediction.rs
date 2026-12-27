@@ -1818,7 +1818,8 @@ impl<M: WeightModel> Predictor<M> {
     }
 
     /// 1文字分の読みスコアを計算し、（単一文字辞書制約付き）argmax のクラスとスコアを返す。
-    /// `scratch` / `scores` はスクラッチバッファ（呼び出しごとに上書きされる）。
+    /// `scratch` / `scores` は使い回しのバッファ。`scores` は制約なしで選ぶときだけ書くので、
+    /// 呼び出し後の中身を当てにしないこと。
     /// `prev_read_label` は直前の文字の確定読み（「々」の連濁判定に使う）。
     fn read_argmax(
         &self,
@@ -1829,7 +1830,12 @@ impl<M: WeightModel> Predictor<M> {
         prev_read_label: Option<&str>,
     ) -> (usize, f32) {
         let _g = phase::Guard::new(Phase::Read);
-        self.model.compute_read_scores(feat_ids, scratch, scores);
+        let t = phase::start();
+        self.model.accumulate_read(feat_ids, scratch);
+        phase::add(Phase::ReadSum, t);
+        // 候補が決まっている文字では、候補のクラスだけスコアを求める。全クラス
+        // （約 1,600）を f32 に直すのは、制約なしで選ぶときだけでよい。
+        let score_of = |cls: usize| self.model.read_score(scratch, cls);
 
         // 「々」（漢字の繰返し記号）: 単一文字辞書のフラットな読み一覧ではなく、
         // 直前の文字の確定読みそのもの、またはその連濁形の2つだけに候補を絞る。
@@ -1841,7 +1847,7 @@ impl<M: WeightModel> Predictor<M> {
         if entry.ctype == CharType::Kanji && entry.cp == CHAR_NOMA {
             let (candidates, n) = self.noma_candidates(prev_read_label);
             if n > 0
-                && let Some(result) = constrained_argmax_cls(scores, &candidates[..n])
+                && let Some(result) = constrained_argmax_cls(score_of, &candidates[..n])
             {
                 return result;
             }
@@ -1857,12 +1863,17 @@ impl<M: WeightModel> Predictor<M> {
                 if let Some(candidates) = lookup_single_char_dict(&self.single_char_dict, ch) {
                     // 辞書の読みが1つもモデルのクラスに存在しない場合は None。
                     // その場合は制約なし argmax にフォールバックする。
-                    if let Some(result) = constrained_argmax_cls(scores, candidates) {
+                    if let Some(result) = constrained_argmax_cls(score_of, candidates) {
                         return result;
                     }
                 }
             }
         }
+
+        let t = phase::start();
+        self.model.fill_read_scores(scratch, scores);
+        phase::add(Phase::ReadFill, t);
+        let _g = phase::Guard::new(Phase::ReadPick);
         unconstrained_argmax(scores)
     }
 
@@ -2579,16 +2590,57 @@ fn splice_atoms(result: &mut PredictionResult, text: &str, mut atoms: Vec<Atom>)
     result.src_to_kana_index = src_to_kana;
 }
 
-/// スコア配列の argmax を返す。
+/// スコア配列の argmax を返す。同点ならクラス id の大きい方を選ぶ。
+///
+/// `BLOCK` 個ずつ最大値だけを求め、最大のブロックを覚えておいて、位置はその中だけで探す。
+/// 位置を持ち回りながら探すと 1 要素ごとに前の結果を待つことになって遅い。ブロック内は
+/// 独立した `LANES` 本に分け、コンパイラが SIMD 命令にできる形にしてある。
 ///
 /// `n_classes >= 1` は loader (`MomoModel` 読み込み時) が保証する不変条件。
 fn unconstrained_argmax(scores: &[f32]) -> (usize, f32) {
-    scores
+    const LANES: usize = 8;
+    const BLOCK: usize = 64;
+
+    // 大きい方を分岐なしの 1 命令で選べる書き方が CPU で違う（値はどちらも同じ）。
+    // RISC-V は `f32::max` が fmax.s に、x86-64 は比較の形が maxps になり、
+    // 逆にすると ESP32-P4 では分岐が、x86-64 では NaN の扱いのぶんの命令が増えて遅い。
+    let larger = |a: f32, b: f32| {
+        if cfg!(target_arch = "riscv32") {
+            a.max(b)
+        } else if b > a {
+            b
+        } else {
+            a
+        }
+    };
+
+    let mut best = f32::NEG_INFINITY;
+    let mut best_start = 0;
+    for (b, block) in scores.chunks(BLOCK).enumerate() {
+        let mut lanes = [f32::NEG_INFINITY; LANES];
+        let mut chunks = block.chunks_exact(LANES);
+        for chunk in &mut chunks {
+            for (m, &s) in lanes.iter_mut().zip(chunk) {
+                *m = larger(*m, s);
+            }
+        }
+        let max = lanes
+            .iter()
+            .chain(chunks.remainder())
+            .fold(f32::NEG_INFINITY, |m, &s| larger(m, s));
+        if max >= best {
+            best = max;
+            best_start = b * BLOCK;
+        }
+    }
+
+    // 見つからないのは全要素が NaN のときだけ（壊れたモデル）。落とさずに末尾を返す。
+    let block = &scores[best_start..scores.len().min(best_start + BLOCK)];
+    let i = block
         .iter()
-        .enumerate()
-        .max_by(|(_, a), (_, b)| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal))
-        .map(|(i, &s)| (i, s))
-        .expect("n_classes >= 1")
+        .rposition(|&s| s == best)
+        .map_or(scores.len() - 1, |i| best_start + i);
+    (i, scores[i])
 }
 
 /// 辞書の読み候補 `readings` のいずれかと一致するクラスの中で、
@@ -2614,12 +2666,16 @@ fn constrained_argmax(
 
 /// 候補クラス id（昇順・重複なし）の中でスコア最大のものを返す。
 ///
+/// スコアは `score_of(クラス id)` で、候補のぶんだけ求める。
 /// 同点なら id の小さい方（= 文字列版 [`constrained_argmax`] がクラス順に走査して
 /// 最初に見つけたもの）を選ぶ。候補が空なら None。
-fn constrained_argmax_cls(scores: &[f32], candidates: &[usize]) -> Option<(usize, f32)> {
+fn constrained_argmax_cls(
+    score_of: impl Fn(usize) -> f32,
+    candidates: &[usize],
+) -> Option<(usize, f32)> {
     let mut best: Option<(usize, f32)> = None;
     for &cls in candidates {
-        let s = scores[cls];
+        let s = score_of(cls);
         if best.is_none_or(|(_, best_s)| s > best_s) {
             best = Some((cls, s));
         }
@@ -3285,6 +3341,39 @@ mod tests {
         assert!((sigmoid(0.0) - 0.5).abs() < 1e-6);
         assert!(sigmoid(10.0) > 0.99);
         assert!(sigmoid(-10.0) < 0.01);
+    }
+
+    #[test]
+    fn unconstrained_argmax_matches_simple_scan() {
+        // 1 要素ずつ比べる素直な実装（同点は後ろ）と、長さ・同点の位置を変えて突き合わせる。
+        let simple = |scores: &[f32]| {
+            scores
+                .iter()
+                .copied()
+                .enumerate()
+                .max_by(|(_, a), (_, b)| a.partial_cmp(b).unwrap())
+                .unwrap()
+        };
+        let mut x = 12345u32;
+        for len in (1..=50).chain([63, 64, 65, 127, 128, 129, 200, 1943]) {
+            for _ in 0..50 {
+                let scores: Vec<f32> = (0..len)
+                    .map(|_| {
+                        x = x.wrapping_mul(1_103_515_245).wrapping_add(12345);
+                        // 値の種類を少なくして同点を起こす。負だけの列も混ざる。
+                        ((x >> 16) % 7) as f32 - 6.5
+                    })
+                    .collect();
+                assert_eq!(unconstrained_argmax(&scores), simple(&scores), "{scores:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn unconstrained_argmax_does_not_panic_on_nan() {
+        assert_eq!(unconstrained_argmax(&[f32::NAN, 1.0, f32::NAN]), (1, 1.0));
+        assert_eq!(unconstrained_argmax(&[f32::NAN; 9]).0, 8);
+        assert_eq!(unconstrained_argmax(&[f32::NAN; 100]).0, 99);
     }
 
     #[test]

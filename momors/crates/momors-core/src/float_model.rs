@@ -93,9 +93,8 @@ impl Default for FloatMomoModel {
 // ============================================================
 
 impl WeightModel for FloatMomoModel {
-    /// 量子化なしで直接 f32 のまま `scores` に加算するため、
-    /// int32 スクラッチのような中間バッファは不要。
-    type Scratch = ();
+    /// 量子化していないので、intercept に f32 のまま足していく（中身がそのままスコア）。
+    type Scratch = Vec<f32>;
 
     fn load(path: &std::path::Path) -> Result<Self> {
         crate::float_loader::load(path)
@@ -105,7 +104,9 @@ impl WeightModel for FloatMomoModel {
         crate::float_loader::load_from_bytes(bytes)
     }
 
-    fn new_scratch(&self) {}
+    fn new_scratch(&self) -> Vec<f32> {
+        vec![0f32; self.n_classes as usize]
+    }
 
     fn n_classes(&self) -> u32 {
         self.n_classes
@@ -145,7 +146,7 @@ impl WeightModel for FloatMomoModel {
         std::mem::take(&mut self.single_char_dict)
     }
 
-    fn compute_read_scores(&self, feat_ids: &[u32], _scratch: &mut (), scores: &mut [f32]) {
+    fn accumulate_read(&self, feat_ids: &[u32], scores: &mut Vec<f32>) {
         scores.copy_from_slice(&self.intercept_read);
         for &feat_id in feat_ids {
             if feat_id >= self.n_features {
@@ -158,6 +159,15 @@ impl WeightModel for FloatMomoModel {
                 scores[cls] += self.csc_data[j];
             }
         }
+    }
+
+    #[inline]
+    fn read_score(&self, acc: &Vec<f32>, cls: usize) -> f32 {
+        acc[cls]
+    }
+
+    fn fill_read_scores(&self, acc: &Vec<f32>, scores: &mut [f32]) {
+        scores.copy_from_slice(acc);
     }
 
     fn compute_boundary_score(&self, feat_keys: &[FeatureKey]) -> f32 {

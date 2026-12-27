@@ -314,7 +314,7 @@ impl JapaneseTranslator {
                     let mut key2 = String::with_capacity(8);
                     key2.push(c);
                     key2.push(chars[i + 1]);
-                    if let Some(brl) = self.table.kana_compound.get(&key2) {
+                    if let Some(cell) = self.table.kana_compound.get(&key2) {
                         self.push_transition_spaces(
                             &mut braille,
                             prev_class.as_deref(),
@@ -322,7 +322,7 @@ impl JapaneseTranslator {
                         );
                         self.push_explicit_exit(&mut braille, prev_class.as_deref());
                         let brl_pos = braille.cells();
-                        braille.push_str(brl);
+                        braille.push_str(&cell.braille);
                         kana_to_braille.push(brl_pos); // 複合音 1 文字目
                         kana_to_braille.push(brl_pos); // 複合音 2 文字目（同じ点字位置）
                         prev_class = Some(CLASS_KANA.to_string());
@@ -333,11 +333,11 @@ impl JapaneseTranslator {
 
                 // 単音・日本語記号
                 let key = c.to_string();
-                if let Some(brl) = self.table.kana_single.get(&key) {
+                if let Some(cell) = self.table.kana_single.get(&key) {
                     self.push_transition_spaces(&mut braille, prev_class.as_deref(), CLASS_KANA);
                     self.push_explicit_exit(&mut braille, prev_class.as_deref());
                     brl_pos = braille.cells();
-                    braille.push_str(brl);
+                    braille.push_str(&cell.braille);
                     prev_class = Some(CLASS_KANA.to_string());
                 } else if let Some(cell) = self.table.punct_jp.get(&key) {
                     if Self::is_blank(cell) {
@@ -461,14 +461,14 @@ impl JapaneseTranslator {
             let mut key2 = String::new();
             key2.push(c);
             key2.push(nc);
-            if let Some(brl) = self.table.kana_compound.get(&key2) {
-                return brl.chars().next();
+            if let Some(cell) = self.table.kana_compound.get(&key2) {
+                return cell.braille.chars().next();
             }
         }
         // 単音
         let key = c.to_string();
-        if let Some(brl) = self.table.kana_single.get(&key) {
-            return brl.chars().next();
+        if let Some(cell) = self.table.kana_single.get(&key) {
+            return cell.braille.chars().next();
         }
         if let Some(cell) = self.table.punct_jp.get(&key) {
             return cell.braille.chars().next();
@@ -502,6 +502,22 @@ mod tests {
         // ガ = ⠐⠡（濁音プレフィックス + カ行）
         let r = conv().translate("ガ").unwrap();
         assert_eq!(r.braille_text(), "⠐⠡");
+    }
+
+    /// 複合音にならない小文字のかなは、通常のかなと同じ点字になる（どちらのテーブルでも）。
+    #[test]
+    fn small_kana_same_as_normal() {
+        for name in ["japanese_grade1", "japanese_no_conversion"] {
+            let t = JapaneseTranslator::from_embedded_name(name).unwrap();
+            let brl = |s: &str| t.translate(s).unwrap().braille_text().to_owned();
+            assert_eq!(brl("ァィゥェォャュョ"), "⠁⠃⠉⠋⠊⠌⠬⠜");
+            assert_eq!(brl("ｧｨｩｪｫｬｭｮ"), "⠁⠃⠉⠋⠊⠌⠬⠜");
+            assert_eq!(brl("アァ"), "⠁⠁");
+            // 複合音が先
+            assert_eq!(brl("ファァ"), "⠢⠥⠁");
+            // 数字の後のつなぎ符も通常のかなと同じ
+            assert_eq!(brl("1ァ"), brl("1ア"));
+        }
     }
 
     #[test]

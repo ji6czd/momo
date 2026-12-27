@@ -106,6 +106,49 @@ impl PunctEntry {
     }
 }
 
+/// かなエントリ: 文字列だけか、back 付きのインラインテーブルか。
+///
+/// ```toml
+/// "ア" = "⠁"
+/// "ァ" = { braille = "⠁", back = false }
+/// ```
+#[derive(Debug, Deserialize)]
+#[serde(untagged, deny_unknown_fields)]
+enum KanaEntry {
+    Simple(String),
+    WithBack {
+        braille: String,
+        /// 逆変換で点字からこのかなに戻すか。省略時は戻す。
+        #[serde(default)]
+        back: Option<bool>,
+    },
+}
+
+/// かなテーブルの 1 エントリ。
+#[derive(Debug, Clone, Deserialize)]
+#[serde(from = "KanaEntry")]
+pub(crate) struct KanaCell {
+    pub braille: String,
+    /// 逆変換で点字からこのかなに戻すか（TOML の `back`、省略時 true）。
+    /// 小文字のかな（ァ＝ア）のように、同じ点字のかなが重なるときの採らない側は false にする。
+    pub back: bool,
+}
+
+impl From<KanaEntry> for KanaCell {
+    fn from(entry: KanaEntry) -> Self {
+        match entry {
+            KanaEntry::Simple(braille) => Self {
+                braille,
+                back: true,
+            },
+            KanaEntry::WithBack { braille, back } => Self {
+                braille,
+                back: back.unwrap_or(true),
+            },
+        }
+    }
+}
+
 /// 句読点テーブルの 1 エントリ。
 #[derive(Debug, Clone)]
 pub(crate) struct PunctCell {
@@ -154,8 +197,8 @@ struct RawPunct {
 
 #[derive(Debug, Deserialize)]
 struct RawKana {
-    compound: HashMap<String, String>,
-    single: HashMap<String, String>,
+    compound: HashMap<String, KanaCell>,
+    single: HashMap<String, KanaCell>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -396,9 +439,9 @@ pub struct Table {
     /// テーブルの表示名（TOML `[metadata].displayname`）。
     pub displayname: Option<String>,
     /// 複合音テーブル (2文字キー)。先に試みる。
-    pub(crate) kana_compound: HashMap<String, String>,
+    pub(crate) kana_compound: HashMap<String, KanaCell>,
     /// 単音テーブル (1文字キー)。
-    pub(crate) kana_single: HashMap<String, String>,
+    pub(crate) kana_single: HashMap<String, KanaCell>,
     /// 日本語（全角）記号テーブル。
     /// foreign_word フラグが OFF のとき参照する。
     pub(crate) punct_jp: HashMap<String, PunctCell>,
@@ -603,19 +646,30 @@ impl Table {
         // 逆変換で日本語の文脈ではかなと punct.jp と 2 セル以上の punct.latin を、
         // 英字の文脈ではラテン文字と punct.latin を一緒に引くので、その範囲で点字が
         // 重ならないこと
+        let back_kana: Vec<(&str, &str)> = raw
+            .table
+            .kana
+            .single
+            .iter()
+            .chain(&raw.table.kana.compound)
+            .filter(|(_, cell)| cell.back)
+            .map(|(ch, cell)| (ch.as_str(), cell.braille.as_str()))
+            .collect();
+        let back_latin: Vec<(&str, &str)> = raw
+            .table
+            .latin
+            .iter()
+            .map(|(ch, braille)| (ch.as_str(), braille.as_str()))
+            .collect();
         check_back_overlaps(
             "jp",
             punct_jp
                 .iter()
                 .chain(punct_latin.iter().filter(|(_, cell)| cell.is_multi_cell())),
-            &[&raw.table.kana.single, &raw.table.kana.compound],
+            &back_kana,
         )?;
-        check_back_overlaps("latin", &punct_latin, &[&raw.table.latin])?;
-        check_foreign_quote(
-            &raw.flags.foreign_quote,
-            &punct_jp,
-            &[&raw.table.kana.single, &raw.table.kana.compound],
-        )?;
+        check_back_overlaps("latin", &punct_latin, &back_latin)?;
+        check_foreign_quote(&raw.flags.foreign_quote, &punct_jp, &back_kana)?;
 
         Ok(Self {
             name: raw.metadata.name,
@@ -852,7 +906,8 @@ fn build_punct_cells(
 ///
 /// 逆変換は `back` が true の記号を、同じ文脈で読む文字（日本語の記号と 2 セル以上の
 /// 英字の記号ならかな、英字の記号ならラテン文字）と一緒に引く。同じ点字に戻し先が二つ以上あると決まらないので
-/// エラーにする。採らない記号には `back = false` を付ける。
+/// エラーにする。採らない記号・かなには `back = false` を付ける。
+/// `letters` は一緒に引くかな・ラテン文字の（文字, 点字）で、逆変換で戻すものだけを渡す。
 ///
 /// - 開き括弧と閉じ括弧が一つずつ同じ点字を持つ組（「」＝⠤）は、開いているかどうかで
 ///   決まるので許す。
@@ -861,16 +916,14 @@ fn build_punct_cells(
 fn check_back_overlaps<'a>(
     section: &str,
     punct: impl IntoIterator<Item = (&'a String, &'a PunctCell)>,
-    letters: &[&HashMap<String, String>],
+    letters: &[(&str, &str)],
 ) -> Result<()> {
     let has_space = |b: &str| b.contains(BRAILLE_SPACE);
     // 点字 → (文字, 意味クラス)。文字の並びはエラーメッセージを決まった順にするため
     let mut by_braille: BTreeMap<&str, Vec<(&str, Option<&str>)>> = BTreeMap::new();
-    for map in letters {
-        for (ch, braille) in map.iter() {
-            if !has_space(braille) {
-                by_braille.entry(braille).or_default().push((ch, None));
-            }
+    for &(ch, braille) in letters {
+        if !has_space(braille) {
+            by_braille.entry(braille).or_default().push((ch, None));
         }
     }
     for (ch, cell) in punct {
@@ -896,7 +949,7 @@ fn check_back_overlaps<'a>(
         let names: Vec<&str> = chars.iter().map(|c| c.0).collect();
         return Err(Error::Validation(format!(
             "[table.punct.{section}] 点字 \"{braille}\" から戻す先が重なっています（{}）。\
-             戻さない記号に back = false を付けてください",
+             戻さない文字に back = false を付けてください",
             names.join(" ")
         )));
     }
@@ -906,12 +959,12 @@ fn check_back_overlaps<'a>(
 /// 外国語引用符（`[flags.foreign_quote]`）を確かめる。
 ///
 /// 開き・閉じはそれぞれ 1 セル。開きは日本語の文脈でかなや記号として読まれては困るので、
-/// かな・`[table.punct.jp]`（逆変換で戻すもの）の点字と同じであってはいけない。
+/// かな・`[table.punct.jp]`（どちらも逆変換で戻すもの）の点字と同じであってはいけない。
 /// 宣言していなければ（開きが空なら）何もしない。
 fn check_foreign_quote(
     quote: &ForeignQuoteDef,
     punct_jp: &HashMap<String, PunctCell>,
-    kana: &[&HashMap<String, String>],
+    kana: &[(&str, &str)],
 ) -> Result<()> {
     if quote.entry_prefix.is_empty() {
         return Ok(());
@@ -927,9 +980,8 @@ fn check_foreign_quote(
     let open = quote.entry_prefix.as_str();
     let clash = kana
         .iter()
-        .flat_map(|map| map.iter())
-        .find(|(_, braille)| braille.as_str() == open)
-        .map(|(ch, _)| ch.as_str())
+        .find(|(_, braille)| *braille == open)
+        .map(|&(ch, _)| ch)
         .or_else(|| {
             punct_jp
                 .iter()
@@ -1059,15 +1111,24 @@ mod tests {
     #[test]
     fn spot_check_kana() {
         let table = Table::embedded().unwrap();
-        assert_eq!(table.kana_single.get("ア").map(|s| s.as_str()), Some("⠁"));
-        assert_eq!(table.kana_single.get("ン").map(|s| s.as_str()), Some("⠴"));
-        assert_eq!(table.kana_single.get("ガ").map(|s| s.as_str()), Some("⠐⠡"));
         assert_eq!(
-            table.kana_compound.get("キャ").map(|s| s.as_str()),
+            table.kana_single.get("ア").map(|s| s.braille.as_str()),
+            Some("⠁")
+        );
+        assert_eq!(
+            table.kana_single.get("ン").map(|s| s.braille.as_str()),
+            Some("⠴")
+        );
+        assert_eq!(
+            table.kana_single.get("ガ").map(|s| s.braille.as_str()),
+            Some("⠐⠡")
+        );
+        assert_eq!(
+            table.kana_compound.get("キャ").map(|s| s.braille.as_str()),
             Some("⠈⠡")
         );
         assert_eq!(
-            table.kana_compound.get("ジョ").map(|s| s.as_str()),
+            table.kana_compound.get("ジョ").map(|s| s.braille.as_str()),
             Some("⠘⠺")
         );
     }

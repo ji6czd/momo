@@ -323,6 +323,17 @@ explicit_exit = "⠤"
 "ッ" = "⠂" # 促音
 "ー" = "⠒" # 長音符
 
+# 小文字の仮名（複合音にならないときの落とし先。点字は通常の仮名と同じ）
+# 通常の仮名と点字が重なるので、back = false で逆変換では通常の仮名に戻す
+"ァ" = { braille = "⠁", back = false }
+"ィ" = { braille = "⠃", back = false }
+"ゥ" = { braille = "⠉", back = false }
+"ェ" = { braille = "⠋", back = false }
+"ォ" = { braille = "⠊", back = false }
+"ャ" = { braille = "⠌", back = false }
+"ュ" = { braille = "⠬", back = false }
+"ョ" = { braille = "⠜", back = false }
+
 # 独立濁点・半濁点（半角 ﾞ/ﾟ が基字と合成できないときの落とし先。点字パターンは後で埋める）
 "゛" = "⠘⠐" # U+309B KATAKANA-HIRAGANA VOICED SOUND MARK
 "゜" = "⠘⠠" # U+309C KATAKANA-HIRAGANA SEMI-VOICED SOUND MARK
@@ -462,6 +473,8 @@ classes = ["stop", "pause", "open", "close", "inline", "letter"]
 "㍰" = { braille = "⠼⠃⠙⠐⠳", back = false }
 "→" = { braille = "⠒⠒⠕", class = "inline" }
 "←" = { braille = "⠪⠒⠒", class = "inline" }
+"↑" = { braille = "⠶⠉⠋⠶", class = "inline", back = false }
+"↓" = { braille = "⠶⠳⠕⠶", class = "inline", back = false }
 
 # ローマ数字
 "Ⅰ" = { braille = "⠠⠊", back = false }
@@ -495,7 +508,7 @@ classes = ["stop", "pause", "open", "close", "inline", "letter"]
 "#" = "⠰⠩"
 "&" = "⠰⠯"
 "*" = "⠰⠡"
-"~" = { braille = "⠤⠤", back = false }                   # 12～15 のように全角で書くことが多いので、～ に戻す
+"~" = { braille = "⠤⠤", back = false }    # 12～15 のように全角で書くことが多いので、～ に戻す
 "{" = { braille = "⠐⠶", class = "open" }
 "}" = { braille = "⠶⠂", class = "close" }
 # ASCIIではないLatin

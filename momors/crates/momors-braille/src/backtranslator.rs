@@ -572,7 +572,8 @@ enum Event {
 /// - **対象**: かな（清音・濁音・半濁音・拗音）、数字、grade 1 ラテン、記号、スペース。
 /// - **記号**: テーブルの記号のうち `back = false` でないもの（[`MAX_SEQ`] セルまで）。
 ///   丸数字・元号などの、読みを点字で書いただけのもの（`back = false`）は、
-///   逆変換では読みのまま（①＝⠶⠼⠁⠶ は（1））。
+///   逆変換では読みのまま（①＝⠶⠼⠁⠶ は（1））。小文字のかな（ァ＝⠁）も `back = false` で、
+///   通常のかな（ア）に戻る。
 /// - **長い点字が先**: かな・記号は長く当たるほうを採る（⠂⠂⠂ は ッッッ でなく …）。
 ///   テーブルの記号は外字符より先に当てる（⠰⠏ は外字符＋p でなく %）。
 /// - **括弧**: 開き・閉じが同じ点字（「」＝⠤、（）＝⠶）は、空白・行頭・開き括弧の直後なら
@@ -660,8 +661,8 @@ impl BrailleBackTranslator {
     pub fn new(table: Table) -> Self {
         let mut jp: HashMap<Vec<char>, JpEntry> = HashMap::new();
         for map in [&table.kana_single, &table.kana_compound] {
-            for (kana, brl) in map {
-                let key: Vec<char> = brl.chars().collect();
+            for (kana, cell) in map.iter().filter(|(_, cell)| cell.back) {
+                let key: Vec<char> = cell.braille.chars().collect();
                 // 語境界スペース（" " → ⠀）は逆引きしない（スペースとして別処理）
                 if !key.is_empty() && key.len() <= MAX_SEQ && !key.contains(&SPACE) {
                     let rev = Rev::Text(kana.clone(), 0);
@@ -1422,6 +1423,12 @@ mod tests {
     fn kana_voiced() {
         // ⠐（濁音前置）+ ⠡（カ）→ ガ
         assert_eq!(bt().back_translate("⠐⠡"), "ガ");
+    }
+
+    /// 小文字のかなと同じ点字は、通常のかなに戻る。
+    #[test]
+    fn small_kana_cells_read_as_normal() {
+        assert_eq!(bt().back_translate("⠁⠃⠉⠋⠊⠌⠬⠜"), "アイウエオヤユヨ");
     }
 
     #[test]

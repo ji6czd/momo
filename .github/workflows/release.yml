@@ -81,7 +81,6 @@ jobs:
           name: trained-model
           path: |
             dataset/basic_data_*.mbm
-            dataset/single_character_dic.tsv
 
   windows:
     needs: [train]

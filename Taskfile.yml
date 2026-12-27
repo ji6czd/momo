@@ -217,7 +217,6 @@ tasks:
       - cp "{{.DATA}}/basic_data_4.mbm"                     "{{.OUT}}/data/"
       - cp "{{.DATA}}/basic_data_7_compact.mbm"             "{{.OUT}}/data/"
       - cp "{{.DATA}}/basic_data_7.mbm"                     "{{.OUT}}/data/"
-      - cp "{{.DATA}}/single_character_dic.tsv"             "{{.OUT}}/data/"
       - cp "{{.ROOT_DIR}}/examples/cxx/main.cpp"            "{{.OUT}}/examples/"
       - cp "{{.ROOT_DIR}}/examples/cxx/CMakeLists.txt"      "{{.OUT}}/examples/"
 
@@ -259,7 +258,6 @@ tasks:
       - cp "{{.DATA}}/basic_data_4.mbm"                     "{{.OUT}}/data/"
       - cp "{{.DATA}}/basic_data_7_compact.mbm"             "{{.OUT}}/data/"
       - cp "{{.DATA}}/basic_data_7.mbm"                     "{{.OUT}}/data/"
-      - cp "{{.DATA}}/single_character_dic.tsv"             "{{.OUT}}/data/"
 
   sdk:zip:csharp:
     desc: Create C# SDK ZIP archive to dist/
@@ -412,19 +410,16 @@ tasks:
       - "{{.SRC}}/basic_data_4.mbm"
       - "{{.SRC}}/basic_data_7_compact.mbm"
       - "{{.SRC}}/basic_data_7.mbm"
-      - "{{.SRC}}/single_character_dic.tsv"
       - "{{.LIC_SRC}}/*.txt"
     generates:
       - "{{.DST}}/basic_data_4.mbm"
       - "{{.DST}}/basic_data_7_compact.mbm"
       - "{{.DST}}/basic_data_7.mbm"
-      - "{{.DST}}/single_character_dic.tsv"
       - "{{.LIC_DST}}/*.txt"
     cmds:
       - cp "{{.SRC}}/basic_data_4.mbm" "{{.DST}}/"
       - cp "{{.SRC}}/basic_data_7_compact.mbm" "{{.DST}}/"
       - cp "{{.SRC}}/basic_data_7.mbm" "{{.DST}}/"
-      - cp "{{.SRC}}/single_character_dic.tsv" "{{.DST}}/"
       - mkdir -p "{{.LIC_DST}}"
       - cp "{{.LIC_SRC}}"/*.txt "{{.LIC_DST}}/"
 
@@ -606,18 +601,15 @@ tasks:
       - "{{.SRC}}/basic_data_4.mbm"
       - "{{.SRC}}/basic_data_7_compact.mbm"
       - "{{.SRC}}/basic_data_7.mbm"
-      - "{{.SRC}}/single_character_dic.tsv"
     generates:
       - "{{.OUT}}/basic_data_4.mbm"
       - "{{.OUT}}/basic_data_7_compact.mbm"
       - "{{.OUT}}/basic_data_7.mbm"
-      - "{{.OUT}}/single_character_dic.tsv"
     cmds:
       - mkdir -p "{{.OUT}}"
       - cp "{{.SRC}}/basic_data_4.mbm" "{{.OUT}}/"
       - cp "{{.SRC}}/basic_data_7_compact.mbm" "{{.OUT}}/"
       - cp "{{.SRC}}/basic_data_7.mbm" "{{.OUT}}/"
-      - cp "{{.SRC}}/single_character_dic.tsv" "{{.OUT}}/"
 
   version:bump:
     desc: "Bump version across all components. Usage: task version:bump V=0.9.0"

@@ -172,11 +172,11 @@ wheels = [
 
 [[package]]
 name = "idna"
-version = "3.20"
+version = "3.22"
 source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/f5/08/8eea9d4b8302028f3abb2c0813953f7aec26d33b7a8960ed760e65ff29fa/idna-3.20.tar.gz", hash = "sha256:a7db850025b95ded1eae8a46181a1a6c56c92c96f0e2b005d9ff8dc0210cab44", size = 216463, upload-time = "2026-09-17T14:11:04.752Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/f4/93/83426e4c44739bb1a111a50d9bbb4a6153da9626b0a662a5abf646d95a02/idna-3.22.tar.gz", hash = "sha256:136575f565152762663bf6bd8c7f11b78fc2e31c9b7bc2305c5a7bc61b7788ed", size = 227462, upload-time = "2026-12-10T23:00:32.737Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/58/a2/bb081bab032533a855d44de1d56f8e8426114ff1ba5d1f07a438a0a654f8/idna-3.20-py3-none-any.whl", hash = "sha256:ab7ae7122974553370f0bdb919e1a960b2cd1bc1ef0276416d896db81c14582c", size = 69583, upload-time = "2026-09-17T14:11:03.168Z" },
+    { url = "https://files.pythonhosted.org/packages/30/a7/caf58945e4b58d65a2e1600a58874c054186ed409c4ea39de423a0862dcb/idna-3.22-py3-none-any.whl", hash = "sha256:31a31af1332d71003834bba75d6ace36b5c68932a27e803d745d3fb0e78988e4", size = 70668, upload-time = "2026-12-10T23:00:31.536Z" },
 ]
 
 [[package]]
@@ -300,12 +300,12 @@ wheels = [
 
 [[package]]
 name = "momors-py"
-version = "0.14.0"
+version = "0.15.1"
 source = { registry = "https://pypi.org/simple" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/98/81/0208aacf69d657d98e05c882c54d49139d905df00d8a8060fc534580c7f9/momors_py-0.14.0-cp313-abi3-macosx_11_0_arm64.whl", hash = "sha256:4186221727c8239bd87e77de302804d9f00bba1cced10995b34793617f92c8ff", size = 25265055, upload-time = "2026-11-29T02:22:46.172Z" },
-    { url = "https://files.pythonhosted.org/packages/9f/8f/9145fd36b5731e9940d4b171729d9ac1a7e5e49a1d7152c2417ae1185fbf/momors_py-0.14.0-cp313-abi3-manylinux_2_28_x86_64.whl", hash = "sha256:d745ec66c5a0f4ae7a58c8ef4b11e9ea2dc21954cfd644a11d47980b9196f762", size = 26830123, upload-time = "2026-11-29T02:22:48.644Z" },
-    { url = "https://files.pythonhosted.org/packages/38/71/3dcd87196207cc75895a7d143b2d1104d92a28ff6bf7292c23fc73c53a2d/momors_py-0.14.0-cp313-abi3-win_amd64.whl", hash = "sha256:614624d545c9cecbbaaa88afc3cf0214da9b5add2dfeaecffeb968d07577f5c8", size = 24241895, upload-time = "2026-11-29T02:22:51.055Z" },
+    { url = "https://files.pythonhosted.org/packages/c9/15/fecff8f142bb1b8d73f9123f02ff043c78f17b7e19acfd9139fc0c7d80e7/momors_py-0.15.1-cp313-abi3-macosx_11_0_arm64.whl", hash = "sha256:593e1e8603f2662158d94dbf07689357969779a367d2c494daf51b9701f7ebce", size = 19632839, upload-time = "2026-12-28T03:35:11.276Z" },
+    { url = "https://files.pythonhosted.org/packages/0f/24/d694dc70fe9a74b4728a7b33dec529470315d6bcfd4adbb77836f35a6ca9/momors_py-0.15.1-cp313-abi3-manylinux_2_28_x86_64.whl", hash = "sha256:8f7baebfc9d3ef64336a3fad51ff1fbb04326ed67a58a93ccafe907a74c7d397", size = 21202224, upload-time = "2026-12-28T03:35:13.613Z" },
+    { url = "https://files.pythonhosted.org/packages/b4/2d/8247b41aa438323e0322bc7bb2b47f6679109e8cd25da00b5b647579d249/momors_py-0.15.1-cp313-abi3-win_amd64.whl", hash = "sha256:482a8b4dc6fcd3a860c3fe34dc72529aaa79b7f243a56ea21f04085b39509f5d", size = 18611806, upload-time = "2026-12-28T03:35:15.768Z" },
 ]
 
 [[package]]
@@ -323,7 +323,7 @@ dependencies = [
 requires-dist = [
     { name = "flask", specifier = ">=3.1.3" },
     { name = "gunicorn", specifier = ">=25.1.0" },
-    { name = "momors-py" },
+    { name = "momors-py", specifier = ">=0.15.0" },
     { name = "requests", specifier = ">=2.32.5" },
 ]
 
@@ -344,11 +344,11 @@ wheels = [
 
 [[package]]
 name = "urllib3"
-version = "2.8.0"
+version = "2.8.1"
 source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/e3/05/b17359e1cefb4f909b5e40b1b90a496d987258916dbbf88e842c729f510e/urllib3-2.8.0.tar.gz", hash = "sha256:63bf2ead4c879426ebf22ef2a781eeb4aa3b4ae798a0435506f8687fd5bb9b63", size = 458972, upload-time = "2026-09-15T19:29:36.253Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/d4/a4/bbf89623456fed491a6620fb1983795ae40d3bdd29baa3816895f4047240/urllib3-2.8.1.tar.gz", hash = "sha256:e7d3300530d62cdca7358781619e2d9ec169098e948ec0a2c5bef45b652f6b95", size = 538743, upload-time = "2026-12-15T06:58:42.355Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/92/9d/c4e665119135114480843e7ab388fa94d8480650450e6f8e26b70d323a4c/urllib3-2.8.0-py3-none-any.whl", hash = "sha256:0cf3cae568d36aa9576b28dfb35f11328f1cb974ca7647d9475ebb86c75ac6e3", size = 135717, upload-time = "2026-09-15T19:29:34.577Z" },
+    { url = "https://files.pythonhosted.org/packages/2a/6c/4df62db7d535c9b55abf7dfc92f86f15234eb82f7f45ce9ffc2be9f70743/urllib3-2.8.1-py3-none-any.whl", hash = "sha256:12e17a1ecf5a4b92c85b50e43c624b039033bf0ffadb98f77cd8e53fa57b0435", size = 137362, upload-time = "2026-12-15T06:58:41.065Z" },
 ]
 
 [[package]]

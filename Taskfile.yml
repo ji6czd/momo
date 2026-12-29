@@ -24,6 +24,12 @@ vars:
       elif [ "{{OS}}" = "windows" ]; then echo "C:/Program Files/LLVM/bin"
       fi
 
+  # momors-esp32 の対象にするチップの改版（esp:* タスク参照）。v1 = v1.x、v3 = ESP32-P4X（v3.1 以上）。
+  ESP_REV: '{{.ESP_REV | default "v3"}}'
+  # イメージヘッダに書く最小の改版。sdkconfig.defaults.v1 / .v3 の REV_MIN と揃える
+  # （渡さないと espflash がアプリのヘッダを v0.0 以上にしてしまう）。
+  ESP_MIN_CHIP_REV: '{{if eq .ESP_REV "v3"}}3.1{{else}}1.0{{end}}'
+
   # SDK zip 名に埋め込むプラットフォーム名（OS/ARCH は Task 組み込み = Go の GOOS/GOARCH）。
   # 例: windows-amd64 / linux-amd64 / linux-arm64 / macos-arm64
   PLATFORM: '{{if eq OS "darwin"}}macos{{else}}{{OS}}{{end}}-{{ARCH}}'
@@ -91,14 +97,21 @@ tasks:
   # ---- ESP32-P4 (momors-esp32) ----
   # 前提ツールと手順は BUILD.md の「ESP32-P4 ファームウェア」を参照。
   # 変数（環境変数で上書き可）:
-  #   ESP_TARGET_DIR  cargo の target ディレクトリ（既定 momors/target）。Windows は esp-idf-sys の
-  #                   パス長制限（88 文字）に当たるため WSL2 上でビルドすること。
+  #   ESP_REV         チップの改版。v3（既定、ESP32-P4X、v3.1 以上）か v1（v1.x）。1 つのバイナリで
+  #                   両方には対応できないので、build / flash / image には同じ値を渡すこと。
+  #   ESP_TARGET_DIR  cargo の target ディレクトリ（既定 momors/target）。この下の p4v1 / p4v3 に分けて出力する。
+  #                   Windows は esp-idf-sys のパス長制限（88 文字）に当たるため WSL2 上でビルドすること。
   #   PORT            シリアルポート（省略時は espflash が自動検出）
   esp:build:
     desc: Build ESP32-P4 firmware (momors-esp32, ESP-IDF + nightly; see BUILD.md)
     dir: momors/crates/momors-esp32
+    requires: &esp_requires
+      vars:
+        - name: ESP_REV
+          enum: [v1, v3]
     env:
-      CARGO_TARGET_DIR: "{{.ESP_TARGET_DIR}}"
+      CARGO_TARGET_DIR: "{{.ESP_TARGET_DIR}}/p4{{.ESP_REV}}"
+      ESP_IDF_SDKCONFIG_DEFAULTS: "sdkconfig.defaults;sdkconfig.defaults.{{.ESP_REV}}"
     cmds:
       # 空の LIBCLANG_PATH を渡すと clang-sys が空のパスだけを探して失敗するため、値があるときだけ付ける
       - '{{if .ESP_LIBCLANG_PATH}}LIBCLANG_PATH="{{.ESP_LIBCLANG_PATH}}" {{end}}cargo build --release'
@@ -106,20 +119,26 @@ tasks:
   esp:benchbuild:
     desc: Build ESP32-P4 firmware with bench-tools feature enabled
     dir: momors/crates/momors-esp32
+    requires: *esp_requires
     env:
-      CARGO_TARGET_DIR: "{{.ESP_TARGET_DIR}}"
+      CARGO_TARGET_DIR: "{{.ESP_TARGET_DIR}}/p4{{.ESP_REV}}"
+      ESP_IDF_SDKCONFIG_DEFAULTS: "sdkconfig.defaults;sdkconfig.defaults.{{.ESP_REV}}"
     cmds:
       - '{{if .ESP_LIBCLANG_PATH}}LIBCLANG_PATH="{{.ESP_LIBCLANG_PATH}}" {{end}}cargo build --release --features bench-tools'
 
   esp:flash:
     desc: Flash ESP32-P4 firmware
     dir: momors/crates/momors-esp32
+    requires: *esp_requires
     vars:
-      ELF: "{{.ESP_TARGET_DIR}}/riscv32imafc-esp-espidf/release/momors-esp32"
+      RELEASE: "{{.ESP_TARGET_DIR}}/p4{{.ESP_REV}}/riscv32imafc-esp-espidf/release"
+      ELF: "{{.RELEASE}}/momors-esp32"
+      # ESP-IDF が同じ設定でビルドしたブートローダ。espflash 同梱のものは改版を取り違えうるので使わない。
+      BOOTLOADER: "{{.RELEASE}}/build/bootloader.bin"
     cmds:
       # --flash-mode: イメージヘッダの値を ROM ブートローダが見る。sdkconfig 側の
       # CONFIG_ESPTOOLPY_FLASHMODE_QIO と揃えないと DIO のまま（帯域が半分）になる。
-      - espflash flash {{if .PORT}}-p {{.PORT}}{{end}} --flash-size 16mb --flash-mode qio --flash-freq 80mhz --partition-table partitions.csv "{{.ELF}}"
+      - espflash flash {{if .PORT}}-p {{.PORT}}{{end}} --flash-size 16mb --flash-mode qio --flash-freq 80mhz --min-chip-rev {{.ESP_MIN_CHIP_REV}} --bootloader "{{.BOOTLOADER}}" --partition-table partitions.csv "{{.ELF}}"
 
   esp:flash-model:
     desc: Write the compact window=7 model (basic_data_7_compact.mbm) into the "model" partition (offset 0x400000)
@@ -131,13 +150,17 @@ tasks:
   esp:image:
     desc: Save a merged flash image (bootloader + partition table + app) for distribution
     dir: momors/crates/momors-esp32
+    requires: *esp_requires
     vars:
-      ELF: "{{.ESP_TARGET_DIR}}/riscv32imafc-esp-espidf/release/momors-esp32"
-      OUT: '{{.OUT | default (printf "%s/dist/momors-esp32-esp32p4.bin" .ROOT_DIR)}}'
+      RELEASE: "{{.ESP_TARGET_DIR}}/p4{{.ESP_REV}}/riscv32imafc-esp-espidf/release"
+      ELF: "{{.RELEASE}}/momors-esp32"
+      # ESP-IDF が同じ設定でビルドしたブートローダ。espflash 同梱のものは改版を取り違えうるので使わない。
+      BOOTLOADER: "{{.RELEASE}}/build/bootloader.bin"
+      OUT: '{{.OUT | default (printf "%s/dist/momors-esp32-esp32p4-%s.bin" .ROOT_DIR .ESP_REV)}}'
     cmds:
       - mkdir -p "{{.OUT | dir}}"
       # --skip-padding が無いとフラッシュ全体（16MB）にパディングされ、0x0 に書くとモデル領域まで潰す
-      - espflash save-image --chip esp32p4 --merge --skip-padding --flash-size 16mb --flash-mode qio --flash-freq 80mhz --partition-table partitions.csv "{{.ELF}}" "{{.OUT}}"
+      - espflash save-image --chip esp32p4 --merge --skip-padding --flash-size 16mb --flash-mode qio --flash-freq 80mhz --min-chip-rev {{.ESP_MIN_CHIP_REV}} --bootloader "{{.BOOTLOADER}}" --partition-table partitions.csv "{{.ELF}}" "{{.OUT}}"
       - 'echo "wrote {{.OUT}}  （書き込み: espflash write-bin 0x0 {{.OUT}} / モデル: task esp:flash-model）"'
 
   esp:monitor:

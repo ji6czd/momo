@@ -67,9 +67,17 @@ REPL です。ESP-IDF（std）上で momors-core / momors-braille をそのま�
 ビルド環境は不要です。`espflash`（`cargo install espflash`、または GitHub Releases のバイナリ）だけ
 用意し、配布された結合イメージとモデルを書き込みます。
 
+結合イメージはチップの改版ごとに分かれています。先に `espflash board-info` で改版
+（`Chip type: esp32p4 (revision v3.2)` のように表示されます）を確かめてください。
+
+| チップの改版 | イメージ |
+|---|---|
+| v3.1 以上（ESP32-P4X） | `momors-esp32-esp32p4-v3.bin` |
+| v1.x | `momors-esp32-esp32p4-v1.bin` |
+
 ```bash
-espflash write-bin 0x0 momors-esp32-esp32p4.bin       # ブートローダ + パーティション表 + アプリ
-espflash write-bin 0x400000 basic_data_4.mbm          # window=4 モデル（約 12MB、初回のみ）
+espflash write-bin 0x0 momors-esp32-esp32p4-v3.bin    # ブートローダ + パーティション表 + アプリ
+espflash write-bin 0x400000 basic_data_7_compact.mbm  # medium モデル（初回のみ。改版によらず共通）
 espflash monitor                                      # 115200 bps、1 行入力すると変換結果が返る
 ```
 
@@ -91,9 +99,17 @@ espflash monitor                                      # 115200 bps、1 行入力
 ```bash
 task esp:build        # ビルド
 task esp:flash        # 書き込み
-task esp:flash-model  # dataset/basic_data_4.mbm を 0x400000 に書き込む（初回のみ）
+task esp:flash-model  # dataset/basic_data_7_compact.mbm を 0x400000 に書き込む（初回のみ）
 task esp:monitor      # シリアルモニタ
 task esp:image        # 配布用の結合イメージを dist/ に保存
+```
+
+既定は ESP32-P4X（v3.1 以上）向けです。v1.x のチップでは、`esp:build`・`esp:benchbuild`・`esp:flash`・
+`esp:image` のそれぞれに `ESP_REV=v1` を付けます（環境変数でも指定できます）。
+
+```bash
+task esp:build ESP_REV=v1
+task esp:flash ESP_REV=v1
 ```
 
 注意点:
@@ -102,9 +118,11 @@ task esp:image        # 配布用の結合イメージを dist/ に保存
   momo のリポジトリパスでは target ディレクトリ（`momors/target`）でも超過するため、**Windows では
   WSL2 のネイティブ Linux ファイルシステム上でビルドしてください**（`subst` や短縮パスは不可）。
   target ディレクトリを変えたいときは環境変数 `ESP_TARGET_DIR` で指定できます。
-- **チップ改版**: `sdkconfig.defaults` は v1.x のチップ（`CONFIG_ESP32P4_REV_MIN_100`）向けです。
-  v3.x のボードでは `CONFIG_ESP32P4_SELECTS_REV_LESS_V3` と `REV_MIN_100` の行を外してください
-  （合わないとブートローダが起動しません）。
+- **チップ改版**: v3.0 未満と v3.0 以上は RAM の配置などが違い、1 つのバイナリで両方には対応できません
+  （ESP-IDF の制約）。共通の設定は `sdkconfig.defaults`、改版ごとの設定は `sdkconfig.defaults.v1` と
+  `sdkconfig.defaults.v3` にあり、`ESP_REV` でどちらを重ねるかを選びます。ビルドの出力も
+  `p4v1` / `p4v3` に分かれます。改版が合わないファームを書くと、起動直後に
+  `Illegal instruction` で panic します。v3.0 のチップは対象外です。
 - **シリアルポート**: 省略時は espflash が自動検出します。複数ある場合は `PORT=COM9 task esp:flash`
   のように指定してください。
 

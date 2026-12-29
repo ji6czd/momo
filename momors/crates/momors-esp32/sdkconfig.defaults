@@ -1,10 +1,7 @@
 CONFIG_IDF_TARGET="esp32p4"
-# 手元のボードはチップ改版 v1.3。ESP-IDF v5.5 の既定は v3.01 以上向けで RAM 配置が異なり、
-# そのブートローダは v1.x チップでは起動しない。
-CONFIG_ESP32P4_SELECTS_REV_LESS_V3=y
-CONFIG_ESP32P4_REV_MIN_100=y
-# v1.x チップは 360MHz 固定。CONFIG_ESP_FORCE_400MHZ_ON_REV_LESS_V3 + ESP_DEFAULT_CPU_FREQ_MHZ_400 を
-# 試したが v1.3 では esp_clk_init の assert (clk.c:142) で起動しない（2026-09-04 実測）。
+# チップの改版（v1.x / v3.x）で変わる設定は sdkconfig.defaults.v1 / sdkconfig.defaults.v3 に分けてある。
+# ESP-IDF では v3.0 未満と以上が排他で、1 つのバイナリで両方には対応できない。どちらを重ねるかは
+# 環境変数 ESP_IDF_SDKCONFIG_DEFAULTS で決まる（既定は v3。.cargo/config.toml と Taskfile.yml の ESP_REV 参照）。
 
 # ---- キャッシュ ----
 # 512KB → 256KB（ライン幅 128B は据え置き、サイズだけ変えて切り分け）を現行コードで実機比較

@@ -1,0 +1,7 @@
+# チップ改版 v1.x（v1.0〜v1.99）向け。sdkconfig.defaults に重ねて使う。
+# ESP-IDF v5.5 の既定は v3.1 以上向けで RAM 配置が異なり、v1.x のチップでは起動しない。
+CONFIG_ESP32P4_SELECTS_REV_LESS_V3=y
+CONFIG_ESP32P4_REV_MIN_100=y
+# v1.x チップは 360MHz 固定。CONFIG_ESP_FORCE_400MHZ_ON_REV_LESS_V3 + ESP_DEFAULT_CPU_FREQ_MHZ_400 を
+# 試したが v1.3 では esp_clk_init の assert (clk.c:142) で起動しない（2026-09-04 実測）。
+CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_360=y

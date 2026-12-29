@@ -17,6 +17,9 @@ build-std = ["std", "panic_abort"]
 [env]
 MCU = "esp32p4"
 ESP_IDF_VERSION = "v5.5.5"
+# チップの改版ごとの設定を共通の設定に重ねる（`;` 区切り。相対パスは CARGO_WORKSPACE_DIR が基準）。
+# 既定は v3.x（ESP32-P4X）向け。環境変数が優先されるので、v1.x 向けは `task esp:build ESP_REV=v1` が差し替える。
+ESP_IDF_SDKCONFIG_DEFAULTS = "sdkconfig.defaults;sdkconfig.defaults.v3"
 # ESP-IDF と各種ツールを ~/.espressif に置く（workspace 配下だと Windows のパス長制限に当たりやすい）
 ESP_IDF_TOOLS_INSTALL_DIR = "global"
 # target ディレクトリがクレート外（momors/target）にあるため、embuild が

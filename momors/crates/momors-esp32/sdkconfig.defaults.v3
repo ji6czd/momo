@@ -1,0 +1,11 @@
+# チップ改版 v3.x（ESP32-P4X、v3.1〜v3.99）向け。sdkconfig.defaults に重ねて使う。
+# v1.x 向けのアプリを v3.x のチップに書くと、ブートローダがアプリへ移った直後に
+# Illegal instruction で panic する（v3.2 のボードで確認、2026-12-29）。
+# CONFIG_ESP32P4_SELECTS_REV_LESS_V3 is not set
+# v3.0 は対象外。含めるなら REV_MIN_300 にする（v3.0 だけにある MSPI の不具合への回避策が有効になる）。
+CONFIG_ESP32P4_REV_MIN_301=y
+CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_400=y
+# ブートローダは 0x2000 からパーティション表（0x8000）までの 24,576 バイトに収める必要がある。
+# v3.x 向けは v1.x 向けより約 740 バイト大きく、既定の INFO では 288 バイトあふれてビルドが止まる。
+# 進捗の表示だけを省く（エラーと、panic 時のレジスタの表示は残る）。
+CONFIG_BOOTLOADER_LOG_LEVEL_WARN=y

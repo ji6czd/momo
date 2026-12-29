@@ -191,7 +191,7 @@ ESP32-P4 の `esp_partition_mmap` は OS のデマンドページングではな
 3. **VFS 関数名**: esp-idf-sys 0.37 の bindings.h は v5 系で旧名ヘッダを取り込む → `esp_vfs_usb_serial_jtag_use_driver` / `esp_vfs_dev_usb_serial_jtag_set_*_line_endings`。
 4. **パーティション表**: `CONFIG_PARTITION_TABLE_CUSTOM` は CMake プロジェクトが out dir に置かれるため使えず、espflash の `--partition-table` に渡す。独自パーティションは `type=0x40, subtype=0x00`（data 型に独自サブタイプは不可）。
 5. **ブートローダ**: 当初 espflash 同梱の汎用ブートローダで `overlaps bootloader stack` が出て起動せず、ESP-IDF ビルドの `bootloader.bin` を `--bootloader` で渡していた。しかしこれは次項のチップ改版不整合（v3.01 向けの RAM 配置でビルドしていた）が原因で、改版設定を直した後は同梱ブートローダで起動する（2026-09-05 確認）。`--bootloader` 指定は撤去。
-6. **チップ改版**: ESP-IDF v5.5 の既定は P4 v3.01 以上向け。手元は **v1.3** なので `CONFIG_ESP32P4_SELECTS_REV_LESS_V3=y` + `CONFIG_ESP32P4_REV_MIN_100=y` が必須（違うとブートローダのエントリで Illegal instruction）。
+6. **チップ改版**: ESP-IDF v5.5 の既定は P4 v3.01 以上向け。手元は **v1.3** なので `CONFIG_ESP32P4_SELECTS_REV_LESS_V3=y` + `CONFIG_ESP32P4_REV_MIN_100=y` が必須（違うとブートローダのエントリで Illegal instruction）。 2026-12-29 からは改版ごとに設定を分けている（この章の最後の節）。
 7. **内部 SRAM 枯渇**: `CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=4096`（既定）だとモデルの大量の小オブジェクト（String・GBDT の Box ノード・辞書）が内部 380KB を使い切り、直後の pthread mutex 生成で abort。**`=0`（常に PSRAM 優先）** にして解決。内部は `RESERVE_INTERNAL=131072` で ESP-IDF 用に確保。
 8. クラッシュループ中は USB-Serial-JTAG が再列挙を繰り返し `espflash` の接続が不安定になる。数回リトライすれば通る。再列挙で **COM 番号が変わることがある**（COM9 → COM10）。`task esp:*` はポート省略時に espflash の自動検出に任せる。
 9. 配布は `task esp:image`（`espflash save-image --merge --skip-padding`）の結合イメージを `espflash write-bin 0x0` で書く。`--skip-padding` を付けないと 16MB にパディングされ、モデル領域まで 0xFF で潰す。
@@ -551,3 +551,48 @@ SIMD（P4 の PIE）が推論に役立つかを検討したのがきっかけ。
 - **出力は変わらない**。PC では `basic_raw.tsv` の 15,747 文と CC100 の 1,000 文で、読みと自信度が 3 モデルとも
   変更前と一致した。実機では CC100 の 40 文のかなが、変更前のファームと一致した。
 - 残りの内訳（µs/字）: read 238（うち重みの加算 175）> resolve 81 > boundary 71 > ループのその他 47 > featurize 28。
+
+### 2026-12-29: ESP32-P4X（v3.x）にも対応 ― `ESP_REV` で v1 / v3 を切り替える
+
+v1.x 向けのファームを ESP32-P4X（チップ改版 v3.2）のボードに書くと panic した。ブートローダは動き、
+アプリへ移った直後に `Illegal instruction` で止まる。ESP-IDF では v3.0 未満と以上が排他で、
+**1 つのバイナリで両方には対応できない**ため、ビルド時に切り替えるようにした。
+
+- 共通の設定は `sdkconfig.defaults`、改版ごとの設定は `sdkconfig.defaults.v1` / `.v3`。環境変数
+  `ESP_IDF_SDKCONFIG_DEFAULTS`（`;` 区切り、相対パスは `CARGO_WORKSPACE_DIR` が基準）で重ねる。
+- `task esp:build` / `benchbuild` / `flash` / `image` は `ESP_REV`（既定 `v3`）で切り替える。
+  出力は `p4v1` / `p4v3`、配布イメージは `momors-esp32-esp32p4-v1.bin` / `-v3.bin` に分かれる。
+
+| | v1 | v3 |
+|---|---|---|
+| 対応するチップ（イメージヘッダ） | v1.0〜v1.99 | v3.1〜v3.99 |
+| CPU | 360MHz | 400MHz |
+| PSRAM | 200MHz | 200MHz（v3.x は 250MHz も選べるが未計測） |
+| ブートローダ（上限 24,576 バイト） | 24,128 | 22,096 |
+
+躓いた点:
+
+1. **v3 のブートローダが上限を超えた**（24,864 バイト）。`0x2000` からパーティション表の `0x8000` までに
+   収まらない。v3 だけブートローダのログを WARN にして収めた。v1 も残りは 448 バイトしかない。
+2. **espflash は `--min-chip-rev` を渡さないと、アプリのヘッダの最小改版を v0.0 にする**。改版に合わせて
+   渡すようにした。ブートローダも、espflash 同梱のものではなく ESP-IDF がビルドしたものを `--bootloader` で渡す。
+3. **Python の仮想環境が有効なシェルではビルドできないことがある**（`This script was called from a virtual
+   environment`）。`~/.espressif/python_env` に、その Python の版に合う環境が無いときに起きる。仮想環境を抜けてからビルドする。
+
+P4X（v3.2）の実測。モデルは medium（特徴量 292,834・1,944 クラス）、文は 12/28 とまったく同じ 50 行・21,310 字。
+`:tp`・`:phases` とも 2 回測り、差は 0.3% 以内。
+
+| | v1.3・360MHz（12/28） | **v3.2・400MHz** | 速さの比 |
+|---|---|---|---|
+| **`:tp` 字/秒** | 2,024 | **2,335** | 1.15 |
+| **原稿用紙 100 枚** | 19.8 秒 | **17.1 秒** | |
+| `:tp` predict | 461 µs/字 | 404 | 1.14 |
+| `:phases` total | 502 µs/字 | 449 | 1.12 |
+| モデル展開 | 1,148 ms | 1,014 ms | 1.13 |
+
+- クロックの比は 1.11。固定文の `:phases` はほぼそのとおりで、実文の `:tp` はそれより少し大きい。理由は調べていない。
+- モデルは 12/28 のもの（特徴量 292,477・1,943 クラス）と少しだけ違う。
+- 作り方だけ揃えた別の文（22,891 字）では 2,470 字/秒と出た。漢字が 33.5%（12/28 の文は 37.9%）と少ない
+  軽い文だったため。**`:tp` を比べるときは、作り方だけでなく文そのものを揃える**。
+- 例文 6 文の点字は PC（同じモデル）と一致した。
+- v1 はビルドとイメージヘッダの確認まで。設定を分けた後の v1.x の実機では、まだ動かしていない。

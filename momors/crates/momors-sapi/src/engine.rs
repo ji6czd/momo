@@ -3,10 +3,9 @@
 use std::ffi::c_void;
 use std::ops::ControlFlow;
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, mpsc};
 
-use momors_core::{Predictor, PredictorConfig};
+use momors_core::Predictor;
 use momors_speech::Utterance;
 use momors_speech::koyori::{PITCH, SAMPLE_RATE, SPEED, Settings, synthesize};
 use windows::Win32::Foundation::{E_FAIL, E_POINTER, LPARAM, WPARAM};
@@ -18,9 +17,9 @@ use windows::Win32::Media::Speech::{
     SPVES_VOLUME, SPVTEXTFRAG,
 };
 use windows::Win32::System::Com::{CoTaskMemAlloc, CoTaskMemFree};
-use windows_core::{Error, GUID, HSTRING, Ref, Result, implement, w};
+use windows_core::{GUID, HSTRING, Ref, Result, implement, w};
 
-use crate::register::installed_model;
+use crate::model;
 use crate::text::{Step, Voice, steps};
 
 /// SPDFID_WaveFormatEx
@@ -38,7 +37,9 @@ impl ISpObjectWithToken_Impl for Engine_Impl {
     fn SetObjectToken(&self, token: Ref<ISpObjectToken>) -> Result<()> {
         guard(|| {
             let token = token.ok()?;
-            *lock(&self.predictor) = Some(load(model_file(token)?)?);
+            let mut models = model::candidates(&model_name(token));
+            models.extend(model::candidates(model::DEFAULT));
+            *lock(&self.predictor) = Some(model::load(&models)?);
             *lock(&self.token) = Some(token.clone());
             Ok(())
         })
@@ -307,40 +308,23 @@ fn leading_number(name: &str) -> usize {
     digits[..end].parse().unwrap_or(0)
 }
 
-fn model_file(token: &ISpObjectToken) -> Result<PathBuf> {
+/// トークンの `ModelFile`（モデルの名前か絶対パス）。
+fn model_name(token: &ISpObjectToken) -> String {
     // SAFETY: 有効なトークン。返された文字列は、写してから解放する。
     let configured = unsafe {
         token.GetStringValue(w!("ModelFile")).ok().map(|value| {
-            let path = value.to_string();
+            let name = value.to_string();
             CoTaskMemFree(Some(value.0.cast()));
-            path
+            name
         })
     };
     configured
         .and_then(std::result::Result::ok)
-        .map(PathBuf::from)
-        .filter(|path| path.is_file())
-        .or_else(installed_model)
-        .ok_or_else(|| Error::new(E_FAIL, "MOMO のモデルが見つかりません"))
+        .filter(|name| !name.is_empty())
+        .unwrap_or_else(|| model::DEFAULT.into())
 }
 
-/// モデルは大きいので、同じプロセスの中では使い回す。
-fn load(path: PathBuf) -> Result<Arc<Predictor>> {
-    static LOADED: Mutex<Option<(PathBuf, Arc<Predictor>)>> = Mutex::new(None);
-    let mut loaded = lock(&LOADED);
-    if let Some((at, predictor)) = &*loaded
-        && *at == path
-    {
-        return Ok(predictor.clone());
-    }
-    let predictor = Predictor::load(PredictorConfig::new(&path))
-        .map_err(|e| Error::new(E_FAIL, format!("{}: {e}", path.display())))?;
-    let predictor = Arc::new(predictor);
-    *loaded = Some((path, predictor.clone()));
-    Ok(predictor)
-}
-
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+pub(crate) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
@@ -423,12 +407,8 @@ mod tests {
     }
 
     fn engine() -> ISpTTSEngine {
-        let model = std::env::var_os("MOMO_DATASET_DIR")
-            .map(|dir| PathBuf::from(dir).join("basic_data_7_compact.mbm"))
-            .or_else(installed_model)
-            .expect("MOMO のモデル");
         let engine = Engine::default();
-        *lock(&engine.predictor) = Some(load(model).unwrap());
+        *lock(&engine.predictor) = Some(model::load(&model::candidates(model::DEFAULT)).unwrap());
         engine.into()
     }
 

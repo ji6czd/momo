@@ -153,7 +153,8 @@ momors/target/release/momo-speech --model-file dataset/basic_data_7_compact.mbm 
 ### SAPI 5 の音声として使う（Windows）
 
 NVDA など、SAPI 5 に対応した 64 ビットのソフトから「Momo Koyori」という音声で使えます。
-読みのモデルは、インストール済みの MOMO（`C:\Program Files\Momo\data`）のものを使います。
+読みのモデルは、`momo` コマンドと同じく環境変数 `MOMO_DATASET_DIR` のフォルダーにあるものを使います。
+そこに無いか、読み込めないときは、インストール済みの MOMO（`C:\Program Files\Momo\data`）のものを使います。
 
 ```bash
 task sapi:install     # ビルドして入れる（管理者権限の確認が出ます）
@@ -162,8 +163,9 @@ task sapi:uninstall   # 外す
 
 - DLL は `C:\Program Files\MomoKoyori` に入ります。入れ直した後は、読み上げソフトを起動し直してください。
 - 速さ 0（NVDA では 50%）が `momo-speech` の既定（1.5 倍）です。10 で約 4 倍になります。
-- 別のモデルを使うときは、レジストリの
-  `HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Speech\Voices\Tokens\MomoKoyori` にある `ModelFile` を書き換えます。
+- モデルは medium です。変えるときは、レジストリの
+  `HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Speech\Voices\Tokens\MomoKoyori` にある `ModelFile` を、
+  `basic_data_7.mbm`（large）のように書き換えます。モデルを変えた後は、読み上げソフトを起動し直してください。
 - 32 ビットのソフトでは使えません。
 
 ## バージョン番号の更新

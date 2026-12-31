@@ -6,8 +6,8 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, mpsc};
 
 use momors_core::Predictor;
-use momors_speech::Utterance;
 use momors_speech::koyori::{PITCH, SAMPLE_RATE, SPEED, Settings, synthesize};
+use momors_speech::{Utterance, accent};
 use windows::Win32::Foundation::{E_FAIL, E_POINTER, LPARAM, WPARAM};
 use windows::Win32::Media::Audio::{WAVE_FORMAT_PCM, WAVEFORMATEX};
 use windows::Win32::Media::Speech::{
@@ -29,7 +29,14 @@ const WAVE_FORMAT: GUID = GUID::from_u128(0xc31adbae_527f_4ff5_a230_f62bb61ff70c
 #[derive(Default)]
 pub struct Engine {
     token: Mutex<Option<ISpObjectToken>>,
-    predictor: Mutex<Option<Arc<Predictor>>>,
+    models: Mutex<Option<Models>>,
+}
+
+/// 読みのモデルと、あればアクセントのモデル。
+#[derive(Clone)]
+struct Models {
+    predictor: Arc<Predictor>,
+    accent: Option<Arc<accent::Model>>,
 }
 
 impl ISpObjectWithToken_Impl for Engine_Impl {
@@ -39,7 +46,10 @@ impl ISpObjectWithToken_Impl for Engine_Impl {
             let token = token.ok()?;
             let mut models = model::candidates(&model_name(token));
             models.extend(model::candidates(model::DEFAULT));
-            *lock(&self.predictor) = Some(model::load(&models)?);
+            *lock(&self.models) = Some(Models {
+                predictor: model::load(&models)?,
+                accent: model::load_accent(&model::candidates(model::ACCENT)),
+            });
             *lock(&self.token) = Some(token.clone());
             Ok(())
         })
@@ -60,7 +70,7 @@ impl ISpTTSEngine_Impl for Engine_Impl {
         site: Ref<ISpTTSEngineSite>,
     ) -> Result<()> {
         guard(|| {
-            let predictor = lock(&self.predictor).clone().ok_or(E_FAIL)?;
+            let models = lock(&self.models).clone().ok_or(E_FAIL)?;
             let output = Output {
                 site: site.ok()?,
                 written: 0,
@@ -68,7 +78,7 @@ impl ISpTTSEngine_Impl for Engine_Impl {
                 skip: 0,
             };
             // SAFETY: SAPI が渡した断片の並び。
-            output.speak(&predictor, unsafe { steps(fragments) })
+            output.speak(&models, unsafe { steps(fragments) })
         })
     }
 
@@ -117,7 +127,7 @@ struct Output<'a> {
 type Flow = ControlFlow<()>;
 
 impl Output<'_> {
-    fn speak(mut self, predictor: &Predictor, steps: Vec<Step>) -> Result<()> {
+    fn speak(mut self, models: &Models, steps: Vec<Step>) -> Result<()> {
         // SAFETY: SAPI の呼び出しは、どれも有効な site に対して行う。
         self.volume = unsafe { self.site.GetVolume() }?;
         for step in steps {
@@ -135,7 +145,7 @@ impl Output<'_> {
                         len,
                         offset,
                     )?;
-                    self.text(predictor, &text, voice)?
+                    self.text(models, &text, voice)?
                 }
                 Step::Silence(ms) => self.silence(ms)?,
                 Step::Bookmark(name) => {
@@ -154,9 +164,9 @@ impl Output<'_> {
         Ok(())
     }
 
-    fn text(&mut self, predictor: &Predictor, text: &str, voice: Voice) -> Result<Flow> {
+    fn text(&mut self, models: &Models, text: &str, voice: Voice) -> Result<Flow> {
         // 読めない行があっても、残りは読み上げる。
-        let Ok(speech) = momors_speech::read(predictor, text.trim()) else {
+        let Ok(speech) = momors_speech::read(&models.predictor, text.trim()) else {
             return self.check();
         };
         for utterance in speech.utterances {
@@ -175,7 +185,12 @@ impl Output<'_> {
                 ..Settings::default()
             };
             if self
-                .utterance(&utterance, &settings, voice.volume)?
+                .utterance(
+                    &utterance,
+                    models.accent.as_deref(),
+                    &settings,
+                    voice.volume,
+                )?
                 .is_break()
             {
                 return Ok(Flow::Break(()));
@@ -189,6 +204,7 @@ impl Output<'_> {
     fn utterance(
         &mut self,
         utterance: &Utterance,
+        accent: Option<&accent::Model>,
         settings: &Settings,
         volume: u32,
     ) -> Result<Flow> {
@@ -196,7 +212,7 @@ impl Output<'_> {
             let (sender, receiver) = mpsc::channel::<Vec<i16>>();
             scope.spawn(move || {
                 // 受け取る側がやめていたら、合成もやめる。合成できない文は飛ばす。
-                let _ = synthesize(utterance, None, settings, |pcm| {
+                let _ = synthesize(utterance, accent, settings, |pcm| {
                     if sender.send(pcm.to_vec()).is_ok() {
                         Flow::Continue(())
                     } else {
@@ -407,8 +423,15 @@ mod tests {
     }
 
     fn engine() -> ISpTTSEngine {
+        engine_with(model::load_accent(&model::candidates(model::ACCENT)))
+    }
+
+    fn engine_with(accent: Option<Arc<accent::Model>>) -> ISpTTSEngine {
         let engine = Engine::default();
-        *lock(&engine.predictor) = Some(model::load(&model::candidates(model::DEFAULT)).unwrap());
+        *lock(&engine.models) = Some(Models {
+            predictor: model::load(&model::candidates(model::DEFAULT)).unwrap(),
+            accent,
+        });
         engine.into()
     }
 
@@ -452,6 +475,8 @@ mod tests {
     }
 
     const TEXT: &str = "今日はいい天気ですね。散歩に行きましょう。";
+
+    const LONG: &str = "駅前の喫茶店で友人と待ち合わせて新しくできた図書館まで歩いて行った帰りにパン屋へ寄って焼きたての食パンを一つ買いました。";
 
     #[test]
     fn bookmarks_are_placed_between_the_sounds() {
@@ -514,18 +539,39 @@ mod tests {
         }
     }
 
+    /// アクセントのモデルが無くても話せて、あればそれが声に出ること。
+    #[test]
+    fn the_accent_model_changes_the_voice() {
+        let say = |engine| {
+            speak(
+                &engine,
+                &[(SPVA_Speak, "高田さんは点字を読む。")],
+                site(0, 100),
+            )
+            .0
+            .pcm
+        };
+        let nano = say(engine_with(None));
+        assert!(nano.len() > 12_000);
+        if let Some(accent) = model::load_accent(&model::candidates(model::ACCENT)) {
+            assert_ne!(say(engine_with(Some(accent))), nano);
+        }
+    }
+
     /// 声が出るまでの時間を表示する（`--ignored --nocapture`）。
     #[test]
     #[ignore]
     fn latency() {
-        let engine = engine();
-        for text in ["あ", "ファイル", "開く ボタン", TEXT, &TEXT.repeat(30)] {
+        for (accent, text) in [false, true].into_iter().flat_map(|accent| {
+            ["あ", "ファイル", "開く ボタン", TEXT, LONG].map(|text| (accent, text))
+        }) {
+            let engine = if accent { engine() } else { engine_with(None) };
             let mut times: Vec<_> = (0..20)
                 .map(|_| speak(&engine, &[(SPVA_Speak, text)], site(6, 100)).1)
                 .collect();
             times.sort();
             println!(
-                "{} 字: 中央 {:?} 最大 {:?}",
+                "アクセントのモデル {accent}・{} 字: 中央 {:?} 最大 {:?}",
                 text.chars().count(),
                 times[10],
                 times[19]

@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use momors_core::{Predictor, PredictorConfig};
+use momors_speech::accent;
 use windows::Win32::Foundation::E_FAIL;
 use windows_core::{Error, Result};
 
@@ -11,6 +12,8 @@ use crate::engine::lock;
 
 /// 使うモデル（medium）。
 pub const DEFAULT: &str = "basic_data_7_compact.mbm";
+/// アクセントのモデル。
+pub const ACCENT: &str = "accent.mba";
 
 /// モデル `name` の候補を、優先する順に返す。`name` が絶対パスなら、そのファイルだけ。
 ///
@@ -70,9 +73,38 @@ fn load_file(path: &Path) -> Result<Arc<Predictor>> {
     Ok(predictor)
 }
 
+/// アクセントのモデル。無いか読めなければ `None` で、Koyori-TTS Nano の推定で話す。
+pub fn load_accent(candidates: &[PathBuf]) -> Option<Arc<accent::Model>> {
+    static LOADED: Mutex<Option<(PathBuf, Arc<accent::Model>)>> = Mutex::new(None);
+    let mut loaded = lock(&LOADED);
+    candidates.iter().find_map(|path| {
+        if let Some((at, model)) = &*loaded
+            && at == path
+        {
+            return Some(model.clone());
+        }
+        let model = Arc::new(accent::Model::load(path).ok()?);
+        *loaded = Some((path.clone(), model.clone()));
+        Some(model)
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_accent_model_is_optional() {
+        assert!(load_accent(&[]).is_none());
+        let broken = std::env::temp_dir().join(format!("momors-sapi-{}.mba", std::process::id()));
+        std::fs::write(&broken, b"broken").unwrap();
+        assert!(load_accent(std::slice::from_ref(&broken)).is_none());
+        // 壊れたものの次に読めるものがあれば、それを使う。モデルが無い環境では確かめられない。
+        for good in candidates(ACCENT) {
+            assert!(load_accent(&[broken.clone(), good]).is_some());
+        }
+        std::fs::remove_file(&broken).unwrap();
+    }
 
     #[test]
     fn a_broken_model_is_passed_over() {

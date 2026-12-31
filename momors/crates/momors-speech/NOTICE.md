@@ -18,6 +18,11 @@ Koyori-TTS Nano から移植したもので、元の部分には Apache License 
   - `native/koyori_voice.cpp`：合成の準備（`prepareTables`）と、呼び出しの手順。音素ごとの長さと、
     2 倍を超える速さを指定できるようにした。
 
+## アクセントのモデル（`accent.mba`）
+
+自作の例文（`dataset/basic_raw.tsv`）に、Google の Mecari（<https://github.com/google/mecari>、Apache License 2.0）が
+付けたアクセントの下書きを手本にして学習したものです。Mecari のコードとモデルは含みません。
+
 ## feature `koyori` でビルドしたもの
 
 Koyori-TTS Nano のコード・音響モデル・読みとアクセントのモデル・英語の読みの表を含みます。これらはリポジトリには

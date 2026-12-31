@@ -1,6 +1,6 @@
 //! 読み上げる拍の並びを書き出す（アクセントのモデルの学習と評価のため）。
 //!
-//! 推論と同じ [`pronounce`] を通すので、数字や記号の読みが学習と推論でそろう。
+//! 推論と同じ [`pronounce`] を通すので、数字・英字・記号の読みが学習と推論でそろう。
 //!
 //! 標準入力は1行1文で `原文 TAB 仮名 TAB 位置,位置,…`（位置は仮名の1文字ごとの、原文の文字位置）。
 //! 引数に momo のモデル（.mbm）を渡すと、1行に原文だけを書き、仮名は momo が推定する。
@@ -14,7 +14,6 @@ use std::io::{self, BufRead, BufWriter, Write};
 
 use momors_core::{Predictor, PredictorConfig};
 use momors_speech::accent::Model;
-use momors_speech::koyori::spell_out;
 use momors_speech::{Speech, Utterance, mora, pronounce, read};
 
 fn main() -> Result<(), Box<dyn Error>> {
@@ -26,11 +25,10 @@ fn main() -> Result<(), Box<dyn Error>> {
     let mut out = BufWriter::new(io::stdout().lock());
     for line in io::stdin().lock().lines() {
         let line = line?;
-        let mut speech = match &predictor {
+        let speech = match &predictor {
             Some(predictor) => read(predictor, &line)?,
             None => annotated(&line)?,
         };
-        speech.utterances.iter_mut().for_each(spell_out);
         let phrases: Vec<String> = speech
             .utterances
             .iter()

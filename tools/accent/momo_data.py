@@ -1,6 +1,6 @@
 """basic_raw.tsv の注釈を、読み上げの拍の並びにする。
 
-数字・記号・英語のつづりの読みは `momors-speech` に任せる（`cargo run --example morae`）。
+数字・記号・英字の読みは `momors-speech` に任せる（`cargo run --example morae`）。
 推論と同じ処理を通すので、学習と推論で拍がずれない。
 """
 
@@ -65,7 +65,7 @@ def morae(lines: list[str], *args: str) -> list[list[Word]]:
     """`examples/morae.rs` を通す。"""
     done = subprocess.run(
         ["cargo", "run", "--quiet", "--release", "-p", "momors-speech"]
-        + ["--features", "koyori", "--example", "morae", "--", *args],
+        + ["--example", "morae", "--", *args],
         input="".join(f"{x}\n" for x in lines),
         cwd=ROOT / "momors", stdout=subprocess.PIPE, encoding="utf-8", check=True,
     )

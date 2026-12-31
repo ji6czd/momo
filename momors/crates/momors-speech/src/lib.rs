@@ -1,7 +1,8 @@
 //! momo の読みから TTS への入力を作る。
 //!
 //! 1. [`momors_core::Predictor`] が漢字かな交じり文を仮名（点字の読みとマスあけ）にする。
-//! 2. [`pronounce()`] が、それを句に分け、数字と記号に読みを付ける。仮名は書き換えない。
+//! 2. [`pronounce()`] が、それを句に分け、数字・英字・記号に読みを付ける。仮名は書き換えない。
+//!    読みが決まるのはここまでで、後の段階は受け取った仮名をそのまま読む。
 //! 3. [`accent`] のモデルがあれば、元の漢字も見て、下がる所と句の切れ目を推定する。
 //! 4. [`layout`] が、音素の並びにする。アクセントの位置と無音の長さはここで決まる。
 //! 5. feature `koyori` では、`koyori` モジュールがそれを Koyori-TTS Nano で声にする。
@@ -11,6 +12,7 @@
 pub mod accent;
 #[cfg(feature = "koyori")]
 pub mod koyori;
+pub mod latin;
 pub mod layout;
 pub mod mora;
 pub mod number;

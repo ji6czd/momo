@@ -1,4 +1,4 @@
-// Koyori-TTS Nano の前半から、アクセントの推定・英語の読み・番号の表だけを借りる。
+// Koyori-TTS Nano の前半から、アクセントの推定と番号の表だけを借りる。
 // 取得したソースは変えず、ここに取り込んで中の関数を直接呼ぶ。
 #include "frontend/reading.cpp"
 
@@ -26,11 +26,6 @@ int momo_koyori_phone(const char* phone) {
   for (int i = 0; i < 37; i++)
     if (!std::strcmp(reading::phones[i], phone)) return i;
   return -1;
-}
-
-// 英語のつづりの読み。辞書に無ければ 1 字ずつ読む。
-int momo_koyori_english(const char* word, char* kana, int size) {
-  return copy(kana, size, reading::english(word, false));
 }
 
 // 拍の番号の仮名と音素を「仮名,子音,母音」で書く（表が同じことを確かめるテスト用）。

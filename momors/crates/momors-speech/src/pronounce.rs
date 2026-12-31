@@ -5,11 +5,13 @@
 //!
 //! ここで足すのは、仮名でないものの読みと句の切れ目だけ。
 //! - 数字は数字のまま残っているので、仮名にする（[`crate::number`]）。
+//! - 英字を仮名にする（[`crate::latin`]）。
 //! - `%` などの記号に読みを付ける。
-//! - 英字の後の助詞は点字ではあけるが、句としては続ける（`NHK デ` → `NHKデ`）。
+//! - 英字の後の助詞は点字ではあけるが、句としては続ける（`NHK デ` → `エヌエイチケーデ`）。
 
 use std::sync::Arc;
 
+use crate::latin;
 use crate::number::{self, Counter};
 
 /// 句のアクセント。
@@ -53,9 +55,9 @@ impl Pause {
 /// ひと続きに読む句。momo のマスあけと記号で区切ったもの。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Phrase {
-    /// 読みのカタカナ。英語のつづりは、そのまま残る。
+    /// 読みのカタカナ。数字・英字・記号も仮名になっている。
     pub kana: String,
-    /// `kana` の i 文字目を生んだ原文の文字位置。数字と英語の読みは、最後の字の位置になる。
+    /// `kana` の i 文字目を生んだ原文の文字位置。数字と英字の読みは、最後の字の位置になる。
     pub sources: Vec<usize>,
     pub accent: Accent,
     /// 句の後の区切り。
@@ -188,10 +190,12 @@ impl Reader<'_> {
                 i = self.number(i);
                 continue;
             }
+            if c.is_ascii_alphabetic() {
+                i = self.latin(i);
+                continue;
+            }
             match c {
-                _ if is_kana(c) || c.is_ascii_alphabetic() => {
-                    self.say(c.encode_utf8(&mut [0; 4]), i);
-                }
+                _ if is_kana(c) => self.say(c.encode_utf8(&mut [0; 4]), i),
                 'ﾞ' | 'ﾟ' => {
                     if let Some(v) = self.phrase.chars().last().and_then(|last| voiced(last, c)) {
                         self.phrase.pop();
@@ -201,7 +205,6 @@ impl Reader<'_> {
                 ' ' | '　' if self.joins_particle(i) => {}
                 ' ' | '　' => self.pause(Pause::Word),
                 '・' | '/' | '／' => self.pause(Pause::Dot),
-                '\'' | '’' if self.inside_latin(i) => {}
                 '「' | '『' | '“' | '‘' => self.pause(Pause::Quote),
                 '」' | '』' | '”' | '’' | '"' | '\'' => self.end_phrase(Pause::Quote, true),
                 '。' | '！' | '!' | '．' | '.' => self.end_utterance(false),
@@ -244,17 +247,24 @@ impl Reader<'_> {
         let Some(&next) = self.sources.get(i + 1) else {
             return false;
         };
-        self.phrase.ends_with(|c: char| c.is_ascii_alphabetic())
+        i.checked_sub(1)
+            .is_some_and(|p| self.kana[p].is_ascii_alphabetic())
             && self.source.get(next).copied().is_some_and(is_hiragana)
             && next
                 .checked_sub(1)
                 .is_some_and(|p| self.source[p].is_ascii_alphabetic())
     }
 
-    /// `don't` のような、つづりの中の記号か。
-    fn inside_latin(&self, i: usize) -> bool {
-        self.phrase.ends_with(|c: char| c.is_ascii_alphabetic())
-            && self.kana.get(i + 1).is_some_and(char::is_ascii_alphabetic)
+    /// `i` から始まる英字の語を読み、次に見る位置を返す。`don't` の中の記号も語に含める。
+    fn latin(&mut self, i: usize) -> usize {
+        let letter = |k: usize| self.kana.get(k).is_some_and(char::is_ascii_alphabetic);
+        let mut end = i + 1;
+        while letter(end) || (matches!(self.kana.get(end), Some('\'' | '’')) && letter(end + 1)) {
+            end += 1;
+        }
+        let word: String = self.kana[i..end].iter().collect();
+        self.say(&latin::spell(&word), end - 1);
+        end
     }
 
     /// `i` から始まる数字を読み、次に見る位置を返す。
@@ -412,8 +422,27 @@ mod tests {
     fn particle_after_latin_is_joined() {
         assert_eq!(
             read(&[("N", "N"), ("H", "H"), ("K", "K "), ("で", "デ")]),
-            "NHKデ。"
+            "エヌエイチケーデ。"
         );
+        // 原文であいているときは、あける。
+        assert_eq!(
+            read(&[("P", "P"), ("C", "C"), (" ", " "), ("で", "デ")]),
+            "ピーシー デ。"
+        );
+    }
+
+    #[test]
+    fn latin_letters_become_kana() {
+        assert_eq!(
+            read(&[("O", "O"), ("K", "K"), (" ", " "), ("g", "g"), ("o", "o")]),
+            "オーケー ジーオー。"
+        );
+        assert_eq!(
+            read(&[("Ａ", "Ａ"), ("ｂ", "ｂ"), ("型", "ガタ")]),
+            "エービーガタ。"
+        );
+        let quoted = [("I", "I"), ("'", "'"), ("m", "m"), ("'", "'")];
+        assert_eq!(read(&quoted), "アイエム。");
     }
 
     #[test]
@@ -467,13 +496,16 @@ mod tests {
             ("ﾀ", "ﾀ"),
             ("ﾞ", "ﾞ"),
             ("%", "%"),
+            ("P", "P"),
+            ("C", "C "),
+            ("も", "モ"),
         ]);
         let phrases = &speech.utterances[0].phrases;
         assert_eq!(phrases[0].sources, [0, 0]);
-        assert_eq!(phrases[1].kana, "ニジューイッカイダパーセント");
+        assert_eq!(phrases[1].kana, "ニジューイッカイダパーセントピーシーモ");
         assert_eq!(
             phrases[1].sources,
-            [2, 2, 2, 2, 2, 2, 3, 3, 4, 6, 6, 6, 6, 6]
+            [2, 2, 2, 2, 2, 2, 3, 3, 4, 6, 6, 6, 6, 6, 8, 8, 8, 8, 9]
         );
     }
 

@@ -1,15 +1,16 @@
 //! Koyori-TTS Nano での音声合成（feature `koyori`）。
 //!
 //! 音素・アクセント・無音の長さは [`crate::layout`] が決め、Nano はそれを声にする。
-//! Nano から借りるのは、合成と、アクセントの推定と、英語のつづりの読みだけ。
+//! 読みは変えない。受け取った仮名をそのまま読み、仮名でない字は読まない（英字や数字は
+//! [`crate::pronounce()`] が仮名にしておく）。Nano から借りるのは、合成とアクセントの推定だけ。
 
-use std::ffi::{CStr, CString, c_char, c_float, c_int, c_void};
+use std::ffi::{CString, c_char, c_float, c_int, c_void};
 use std::ops::{ControlFlow, RangeInclusive};
 use std::sync::{Mutex, PoisonError};
 
 use crate::accent::Model;
 use crate::layout::{Chunk, Pauses, Phrasing, Score, Token, arrange};
-use crate::pronounce::{Phrase, Utterance};
+use crate::pronounce::Utterance;
 
 pub const SAMPLE_RATE: u32 = 24_000;
 /// 指定できる速さ。
@@ -63,7 +64,6 @@ unsafe extern "C" {
     ) -> c_int;
     fn momo_koyori_estimate(ids: *const c_int, n: c_int, scores: *mut c_float) -> c_int;
     fn momo_koyori_phone(phone: *const c_char) -> c_int;
-    fn momo_koyori_english(word: *const c_char, kana: *mut c_char, size: c_int) -> c_int;
 }
 
 /// Nano は内部に静的な領域を持つので、同時に使えるのは 1 つだけ。
@@ -147,26 +147,18 @@ unsafe extern "C" fn forward<F: FnMut(&[i16]) -> ControlFlow<()>>(
     !output.stopped
 }
 
-/// 英語のつづりを仮名にする。[`synthesize`] は自分でこれを行う。
-pub fn spell_out(utterance: &mut Utterance) {
-    let _guard = NANO.lock().unwrap_or_else(PoisonError::into_inner);
-    utterance.phrases.iter_mut().for_each(spell_out_phrase);
-}
-
 fn chunks(utterance: &Utterance, accent: Option<&Model>, settings: &Settings) -> Vec<Chunk> {
-    let mut utterance = utterance.clone();
-    utterance.phrases.iter_mut().for_each(spell_out_phrase);
     // SAFETY: 定数を返すだけ。
     let limit = unsafe { momo_koyori_max_phones() } as usize;
     arrange(
-        &utterance,
+        utterance,
         settings.phrasing,
         &settings.pauses,
         settings.speed,
         limit,
         |tokens| match accent {
             Some(model) => {
-                let mut scores = model.scores(&utterance).into_iter();
+                let mut scores = model.scores(utterance).into_iter();
                 let score = |token: &Token| match token {
                     Token::Mora(_) => scores.next().expect("拍の数は同じ"),
                     _ => Score::default(),
@@ -221,50 +213,13 @@ fn estimate(tokens: &[Token]) -> Vec<Score> {
     scores.into_iter().map(score).collect()
 }
 
-fn spell_out_phrase(phrase: &mut Phrase) {
-    let latin = |c: &char| c.is_ascii_alphabetic();
-    let chars: Vec<char> = phrase.kana.chars().collect();
-    let sources = std::mem::take(&mut phrase.sources);
-    phrase.kana.clear();
-    let mut at = 0;
-    for run in chars.chunk_by(|a, b| latin(a) == latin(b)) {
-        let text: String = run.iter().collect();
-        let end = at + run.len();
-        if latin(&run[0]) {
-            let reading = english(&text);
-            phrase
-                .sources
-                .extend(reading.chars().map(|_| sources[end - 1]));
-            phrase.kana += &reading;
-        } else {
-            phrase.sources.extend_from_slice(&sources[at..end]);
-            phrase.kana += &text;
-        }
-        at = end;
-    }
-}
-
-fn english(word: &str) -> String {
-    let name = CString::new(word).expect("letters only");
-    // 1 字の読みは長くて 6 字（ダブリュー）。
-    let mut kana = vec![0u8; word.len() * 24 + 256];
-    // SAFETY: kana は書き込み先の大きさどおりで、必ず NUL で終わる（snprintf）。
-    let ok = unsafe {
-        momo_koyori_english(name.as_ptr(), kana.as_mut_ptr().cast(), kana.len() as c_int)
-    };
-    assert!(ok != 0, "英語の読みが長すぎます: {word}");
-    CStr::from_bytes_until_nul(&kana)
-        .expect("terminated")
-        .to_string_lossy()
-        .into_owned()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::layout::Length;
     use crate::mora::TABLE;
-    use crate::pronounce::{Accent, Pause};
+    use crate::pronounce::{Accent, Pause, Phrase};
+    use std::ffi::CStr;
 
     unsafe extern "C" {
         fn momo_koyori_mora(id: c_int, text: *mut c_char, size: c_int) -> c_int;
@@ -427,22 +382,5 @@ mod tests {
         };
         assert!(synthesize(&text, None, &Settings::default(), stop).is_ok());
         assert_eq!(calls, 3);
-    }
-
-    #[test]
-    fn english_words_are_spelled_out() {
-        let spell = |text: &str| {
-            let mut u = utterance(text);
-            u.phrases[0].sources = (0..text.chars().count()).collect();
-            spell_out(&mut u);
-            let phrase = u.phrases.remove(0);
-            assert_eq!(phrase.sources.len(), phrase.kana.chars().count());
-            (phrase.kana, phrase.sources)
-        };
-        let (kana, sources) = spell("NHKデ");
-        assert_eq!(kana, "エヌエイチケイデ");
-        assert_eq!(sources, [2, 2, 2, 2, 2, 2, 2, 3]);
-        assert_eq!(spell("Windowsヲ").0, "ウィンドウズヲ");
-        assert!(english(&"w".repeat(100)).starts_with("ダブリューダブリュー"));
     }
 }

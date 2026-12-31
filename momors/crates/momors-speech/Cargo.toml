@@ -12,6 +12,10 @@ description = "Japanese text to TTS input (reading, phrases and accents) on top 
 name = "momo-speech"
 path = "src/main.rs"
 
+[[example]]
+name = "morae"
+required-features = ["koyori"]
+
 [features]
 default = []
 # Koyori-TTS Nano で音を出す。C++ のソースは `task speech:fetch` で取得する（リポジトリには入れない）。

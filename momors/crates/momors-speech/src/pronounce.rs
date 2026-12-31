@@ -8,6 +8,8 @@
 //! - `%` などの記号に読みを付ける。
 //! - 英字の後の助詞は点字ではあけるが、句としては続ける（`NHK デ` → `NHKデ`）。
 
+use std::sync::Arc;
+
 use crate::number::{self, Counter};
 
 /// 句のアクセント。
@@ -53,6 +55,8 @@ impl Pause {
 pub struct Phrase {
     /// 読みのカタカナ。英語のつづりは、そのまま残る。
     pub kana: String,
+    /// `kana` の i 文字目を生んだ原文の文字位置。数字と英語の読みは、最後の字の位置になる。
+    pub sources: Vec<usize>,
     pub accent: Accent,
     /// 句の後の区切り。
     pub pause: Pause,
@@ -66,6 +70,8 @@ pub struct Phrase {
 pub struct Utterance {
     pub phrases: Vec<Phrase>,
     pub question: bool,
+    /// 原文（この文だけでなく、渡されたもの全体）。[`Phrase::sources`] が指す。
+    pub source: Arc<[char]>,
 }
 
 /// 句を空白で、休止を `、` で区切って書く。
@@ -164,12 +170,13 @@ fn symbol(c: char) -> Option<&'static str> {
 
 #[derive(Default)]
 struct Reader<'a> {
-    source: Vec<char>,
+    source: Arc<[char]>,
     kana: Vec<char>,
     sources: &'a [usize],
     speech: Speech,
     utterance: Utterance,
     phrase: String,
+    phrase_sources: Vec<usize>,
 }
 
 impl Reader<'_> {
@@ -182,7 +189,9 @@ impl Reader<'_> {
                 continue;
             }
             match c {
-                _ if is_kana(c) || c.is_ascii_alphabetic() => self.phrase.push(c),
+                _ if is_kana(c) || c.is_ascii_alphabetic() => {
+                    self.say(c.encode_utf8(&mut [0; 4]), i);
+                }
                 'ﾞ' | 'ﾟ' => {
                     if let Some(v) = self.phrase.chars().last().and_then(|last| voiced(last, c)) {
                         self.phrase.pop();
@@ -203,7 +212,7 @@ impl Reader<'_> {
                 '…' | '‥' | '―' | '—' | ':' | '：' | ';' | '；' | '-' | '－' | '~' | '～'
                 | '〜' => self.pause(Pause::Symbol),
                 _ => match symbol(c) {
-                    Some(reading) => self.phrase += reading,
+                    Some(reading) => self.say(reading, i),
                     None => {
                         if !self.speech.skipped.contains(&c) {
                             self.speech.skipped.push(c);
@@ -214,6 +223,13 @@ impl Reader<'_> {
             i += 1;
         }
         self.end_utterance(false);
+    }
+
+    /// `kana` の `at` 文字目の読みを、今の句に足す。
+    fn say(&mut self, reading: &str, at: usize) {
+        let source = self.sources.get(at).copied().unwrap_or_default();
+        self.phrase += reading;
+        self.phrase_sources.extend(reading.chars().map(|_| source));
     }
 
     fn source_at(&self, i: usize) -> Option<char> {
@@ -275,7 +291,7 @@ impl Reader<'_> {
         // 4月1日 の 1日 はツイタチ（期間の 1日 はイチニチ）。
         if text == "1" && rest.starts_with("ニチ") && source == Some('日') && self.after_month(i)
         {
-            self.phrase += "ツイタチ";
+            self.say("ツイタチ", i);
             return end + 2;
         }
         let percent = matches!(source, Some('%' | '％'));
@@ -290,7 +306,7 @@ impl Reader<'_> {
                     && rest.starts_with(['パ', 'ピ', 'プ', 'ペ', 'ポ'])),
         };
         let reading = number::read(&text, counter);
-        self.phrase += &reading;
+        self.say(&reading, end - 1);
         end
     }
 
@@ -316,9 +332,11 @@ impl Reader<'_> {
 
     fn end_phrase(&mut self, pause: Pause, joined: bool) {
         let kana = std::mem::take(&mut self.phrase);
+        let sources = std::mem::take(&mut self.phrase_sources);
         if !kana.is_empty() {
             self.utterance.phrases.push(Phrase {
                 kana,
+                sources,
                 accent: Accent::Auto,
                 pause,
                 joined,
@@ -340,6 +358,7 @@ impl Reader<'_> {
         }
         let mut utterance = std::mem::take(&mut self.utterance);
         utterance.question = question;
+        utterance.source = self.source.clone();
         self.speech.utterances.push(utterance);
     }
 }
@@ -435,6 +454,26 @@ mod tests {
                 ("円", "エン")
             ]),
             "センニヒャクサンジューヨエン。"
+        );
+    }
+
+    #[test]
+    fn sources_follow_the_kana() {
+        let speech = speech(&[
+            ("第", "ダイ "),
+            ("2", "2"),
+            ("1", "1"),
+            ("回", "カイ"),
+            ("ﾀ", "ﾀ"),
+            ("ﾞ", "ﾞ"),
+            ("%", "%"),
+        ]);
+        let phrases = &speech.utterances[0].phrases;
+        assert_eq!(phrases[0].sources, [0, 0]);
+        assert_eq!(phrases[1].kana, "ニジューイッカイダパーセント");
+        assert_eq!(
+            phrases[1].sources,
+            [2, 2, 2, 2, 2, 2, 3, 3, 4, 6, 6, 6, 6, 6]
         );
     }
 

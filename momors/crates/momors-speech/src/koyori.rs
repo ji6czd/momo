@@ -7,8 +7,9 @@ use std::ffi::{CStr, CString, c_char, c_float, c_int, c_void};
 use std::ops::{ControlFlow, RangeInclusive};
 use std::sync::{Mutex, PoisonError};
 
+use crate::accent::Model;
 use crate::layout::{Chunk, Pauses, Phrasing, Score, Token, arrange};
-use crate::pronounce::Utterance;
+use crate::pronounce::{Phrase, Utterance};
 
 pub const SAMPLE_RATE: u32 = 24_000;
 /// 指定できる速さ。
@@ -72,12 +73,13 @@ static NANO: Mutex<()> = Mutex::new(());
 type Row = [c_float; 18];
 
 /// 1 文を合成し、できた分（128 標本ずつ）から順に `sink` へ渡す。`sink` が `Break` を返すと、
-/// そこで合成をやめて正常に終わる。
+/// そこで合成をやめて正常に終わる。`accent` が無ければ、アクセントは Nano のモデルで推定する。
 ///
 /// 戻り値は、実際に使った句とアクセント（`ハシ↓ヲ|ワタル↓` の形）。一度に合成できる長さを超えた文は
 /// 分けて合成するので、複数になる。読むものの無い文では空になる。
 pub fn synthesize<F: FnMut(&[i16]) -> ControlFlow<()>>(
     utterance: &Utterance,
+    accent: Option<&Model>,
     settings: &Settings,
     sink: F,
 ) -> Result<Vec<String>, Error> {
@@ -93,7 +95,7 @@ pub fn synthesize<F: FnMut(&[i16]) -> ControlFlow<()>>(
         sink,
         stopped: false,
     };
-    for chunk in chunks(utterance, settings) {
+    for chunk in chunks(utterance, accent, settings) {
         let rows = rows(&chunk);
         let mut frames: Vec<c_int> = chunk
             .phones
@@ -145,11 +147,15 @@ unsafe extern "C" fn forward<F: FnMut(&[i16]) -> ControlFlow<()>>(
     !output.stopped
 }
 
-fn chunks(utterance: &Utterance, settings: &Settings) -> Vec<Chunk> {
+/// 英語のつづりを仮名にする。[`synthesize`] は自分でこれを行う。
+pub fn spell_out(utterance: &mut Utterance) {
+    let _guard = NANO.lock().unwrap_or_else(PoisonError::into_inner);
+    utterance.phrases.iter_mut().for_each(spell_out_phrase);
+}
+
+fn chunks(utterance: &Utterance, accent: Option<&Model>, settings: &Settings) -> Vec<Chunk> {
     let mut utterance = utterance.clone();
-    for phrase in &mut utterance.phrases {
-        phrase.kana = spell_out(&phrase.kana);
-    }
+    utterance.phrases.iter_mut().for_each(spell_out_phrase);
     // SAFETY: 定数を返すだけ。
     let limit = unsafe { momo_koyori_max_phones() } as usize;
     arrange(
@@ -158,7 +164,17 @@ fn chunks(utterance: &Utterance, settings: &Settings) -> Vec<Chunk> {
         &settings.pauses,
         settings.speed,
         limit,
-        estimate,
+        |tokens| match accent {
+            Some(model) => {
+                let mut scores = model.scores(&utterance).into_iter();
+                let score = |token: &Token| match token {
+                    Token::Mora(_) => scores.next().expect("拍の数は同じ"),
+                    _ => Score::default(),
+                };
+                tokens.iter().map(score).collect()
+            }
+            None => estimate(tokens),
+        },
     )
 }
 
@@ -205,16 +221,27 @@ fn estimate(tokens: &[Token]) -> Vec<Score> {
     scores.into_iter().map(score).collect()
 }
 
-/// 英語のつづりを仮名にする。
-fn spell_out(kana: &str) -> String {
+fn spell_out_phrase(phrase: &mut Phrase) {
     let latin = |c: &char| c.is_ascii_alphabetic();
-    let chars: Vec<char> = kana.chars().collect();
-    let mut out = String::new();
+    let chars: Vec<char> = phrase.kana.chars().collect();
+    let sources = std::mem::take(&mut phrase.sources);
+    phrase.kana.clear();
+    let mut at = 0;
     for run in chars.chunk_by(|a, b| latin(a) == latin(b)) {
         let text: String = run.iter().collect();
-        out += &if latin(&run[0]) { english(&text) } else { text };
+        let end = at + run.len();
+        if latin(&run[0]) {
+            let reading = english(&text);
+            phrase
+                .sources
+                .extend(reading.chars().map(|_| sources[end - 1]));
+            phrase.kana += &reading;
+        } else {
+            phrase.sources.extend_from_slice(&sources[at..end]);
+            phrase.kana += &text;
+        }
+        at = end;
     }
-    out
 }
 
 fn english(word: &str) -> String {
@@ -237,7 +264,7 @@ mod tests {
     use super::*;
     use crate::layout::Length;
     use crate::mora::TABLE;
-    use crate::pronounce::{Accent, Pause, Phrase};
+    use crate::pronounce::{Accent, Pause};
 
     unsafe extern "C" {
         fn momo_koyori_mora(id: c_int, text: *mut c_char, size: c_int) -> c_int;
@@ -256,6 +283,7 @@ mod tests {
             .split_inclusive([' ', '、'])
             .map(|part| Phrase {
                 kana: part.trim_end_matches([' ', '、']).into(),
+                sources: vec![0; part.chars().count()],
                 accent: Accent::Auto,
                 pause: if part.ends_with('、') {
                     Pause::Comma
@@ -268,6 +296,7 @@ mod tests {
         Utterance {
             phrases,
             question: text.ends_with('？'),
+            ..Utterance::default()
         }
     }
 
@@ -321,7 +350,7 @@ mod tests {
                     phrasing,
                     ..Settings::default()
                 };
-                let chunks = chunks(&utterance(text), &settings);
+                let chunks = chunks(&utterance(text), None, &settings);
                 assert_eq!(chunks.len(), 1, "{text}");
                 assert_eq!(accent.to_str(), Ok(&*chunks[0].accent));
                 assert_eq!(rows(&chunks[0]), expected[..n as usize], "{text}");
@@ -335,7 +364,7 @@ mod tests {
             samples += pcm.len();
             ControlFlow::Continue(())
         };
-        synthesize(&utterance(text), settings, count).unwrap();
+        synthesize(&utterance(text), None, settings, count).unwrap();
         samples
     }
 
@@ -371,7 +400,7 @@ mod tests {
             ..Settings::default()
         };
         let ignore = |_: &[i16]| ControlFlow::Continue(());
-        let accents = synthesize(&utterance(&text), &at(1.0), ignore).unwrap();
+        let accents = synthesize(&utterance(&text), None, &at(1.0), ignore).unwrap();
         assert!(accents.len() > 1);
         let kana = accents.concat().replace(['↓', '|'], "");
         assert_eq!(kana, "ハナオカノハハワ".repeat(10));
@@ -380,7 +409,7 @@ mod tests {
         // 切れ目が 1 つも無くても読める。
         assert!(samples(&"カ".repeat(200), &at(1.0)) > 0);
         assert_eq!(samples("ーー", &at(1.0)), 0);
-        let fast = synthesize(&utterance("ア"), &at(5.0), ignore);
+        let fast = synthesize(&utterance("ア"), None, &at(5.0), ignore);
         assert!(matches!(fast, Err(Error::Speed(_))));
     }
 
@@ -396,14 +425,24 @@ mod tests {
                 ControlFlow::Continue(())
             }
         };
-        assert!(synthesize(&text, &Settings::default(), stop).is_ok());
+        assert!(synthesize(&text, None, &Settings::default(), stop).is_ok());
         assert_eq!(calls, 3);
     }
 
     #[test]
     fn english_words_are_spelled_out() {
-        assert_eq!(spell_out("NHKデ"), "エヌエイチケイデ");
-        assert_eq!(spell_out("Windowsヲ"), "ウィンドウズヲ");
+        let spell = |text: &str| {
+            let mut u = utterance(text);
+            u.phrases[0].sources = (0..text.chars().count()).collect();
+            spell_out(&mut u);
+            let phrase = u.phrases.remove(0);
+            assert_eq!(phrase.sources.len(), phrase.kana.chars().count());
+            (phrase.kana, phrase.sources)
+        };
+        let (kana, sources) = spell("NHKデ");
+        assert_eq!(kana, "エヌエイチケイデ");
+        assert_eq!(sources, [2, 2, 2, 2, 2, 2, 2, 3]);
+        assert_eq!(spell("Windowsヲ").0, "ウィンドウズヲ");
         assert!(english(&"w".repeat(100)).starts_with("ダブリューダブリュー"));
     }
 }

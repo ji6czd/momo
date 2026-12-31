@@ -537,12 +537,14 @@ mod tests {
                 .iter()
                 .map(|&(kana, pause)| Phrase {
                     kana: kana.into(),
+                    sources: Vec::new(),
                     accent: Accent::Fall(1),
                     pause,
                     joined: false,
                 })
                 .collect(),
             question: false,
+            ..Utterance::default()
         }
     }
 

@@ -8,6 +8,8 @@
 /// 1 拍。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Mora {
+    /// 仮名の何文字目から始まるか。
+    pub start: usize,
     /// [`TABLE`] の行番号。
     pub index: usize,
     /// 子音（無ければ空）。
@@ -44,6 +46,7 @@ pub fn split(kana: &str) -> Vec<Mora> {
             i += 1;
             continue;
         };
+        let start = i;
         i += length;
         let (_, consonant, vowel) = TABLE[index];
         let vowel = if vowel == LONG {
@@ -55,6 +58,7 @@ pub fn split(kana: &str) -> Vec<Mora> {
             vowel
         };
         out.push(Mora {
+            start,
             index,
             consonant,
             vowel,
@@ -150,6 +154,15 @@ mod tests {
         ] {
             assert_eq!(phones(kana), expected, "{kana}");
         }
+    }
+
+    /// 飛ばす字があっても、拍の始まりの位置がずれないこと。
+    #[test]
+    fn starts_point_into_the_kana() {
+        let starts = |kana| split(kana).iter().map(|m| m.start).collect::<Vec<_>>();
+        assert_eq!(starts("キョーワ"), [0, 2, 3]);
+        assert_eq!(starts("NHKデーネ"), [3, 4, 5]);
+        assert_eq!(starts("ーネ"), [1]);
     }
 
     #[test]

@@ -45,7 +45,7 @@ fn run(cli: &Cli) -> Result<(), String> {
             .map_err(|e| e.to_string())?,
     };
     #[cfg(feature = "koyori")]
-    let mut voice = voice::Voice::new(&cli.voice);
+    let mut voice = voice::Voice::new(&cli.voice)?;
     for line in lines.iter().filter(|l| !l.trim().is_empty()) {
         let speech = momors_speech::read(&predictor, line).map_err(|e| e.to_string())?;
         if !speech.skipped.is_empty() {
@@ -71,6 +71,7 @@ mod voice {
     use std::path::PathBuf;
 
     use clap::ValueEnum;
+    use momors_speech::accent::Model;
     use momors_speech::koyori::{Error, SAMPLE_RATE, Settings, synthesize};
     use momors_speech::layout::{Length, Pauses, Phrasing};
     use momors_speech::{Accent, Utterance};
@@ -90,9 +91,15 @@ mod voice {
         pitch: f32,
 
         /// アクセントの決め方
-        /// （nano: 句の切れ目も Koyori-TTS Nano の推定／phrase: 句の切れ目は momo のマスあけ／flat: すべて平板）
-        #[arg(long, default_value = "nano")]
-        accent: AccentArg,
+        /// （momo: 句の切れ目も momo の推定。--accent-file が要る／nano: 句の切れ目も Koyori-TTS Nano の推定
+        /// ／phrase: 句の切れ目は momo のマスあけ／flat: すべて平板）。
+        /// 省略すると、--accent-file があれば momo、無ければ nano
+        #[arg(long)]
+        accent: Option<AccentArg>,
+
+        /// momo のアクセントのモデル（.mba）
+        #[arg(long, value_name = "FILE")]
+        accent_file: Option<PathBuf>,
 
         /// 文の前の無音。無音の長さはどれもミリ秒（0〜960）か auto（合成モデルが決める）
         #[arg(long, value_name = "MS", default_value_t = Pauses::default().start)]
@@ -141,6 +148,7 @@ mod voice {
 
     #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
     enum AccentArg {
+        Momo,
         Nano,
         Phrase,
         Flat,
@@ -148,18 +156,35 @@ mod voice {
 
     pub struct Voice<'a> {
         args: &'a Args,
+        accent: AccentArg,
+        model: Option<Model>,
         settings: Settings,
         pcm: Vec<i16>,
         failed: usize,
     }
 
     impl<'a> Voice<'a> {
-        pub fn new(args: &'a Args) -> Self {
-            Self {
+        pub fn new(args: &'a Args) -> Result<Self, String> {
+            let accent = args.accent.unwrap_or(match args.accent_file {
+                Some(_) => AccentArg::Momo,
+                None => AccentArg::Nano,
+            });
+            let model = match (accent, &args.accent_file) {
+                (AccentArg::Momo, None) => {
+                    return Err("--accent momo には --accent-file が要ります".into());
+                }
+                (AccentArg::Momo | AccentArg::Phrase, Some(path)) => {
+                    Some(Model::load(path).map_err(|e| format!("{}: {e}", path.display()))?)
+                }
+                _ => None,
+            };
+            Ok(Self {
                 args,
+                accent,
+                model,
                 settings: Settings {
-                    phrasing: match args.accent {
-                        AccentArg::Nano => Phrasing::Estimated,
+                    phrasing: match accent {
+                        AccentArg::Momo | AccentArg::Nano => Phrasing::Estimated,
                         AccentArg::Phrase | AccentArg::Flat => Phrasing::Momo,
                     },
                     speed: args.speed,
@@ -178,20 +203,20 @@ mod voice {
                 },
                 pcm: Vec::new(),
                 failed: 0,
-            }
+            })
         }
 
         pub fn speak(&mut self, mut utterance: Utterance) -> Result<(), String> {
             if self.args.output.is_none() {
                 return Ok(());
             }
-            if self.args.accent == AccentArg::Flat {
+            if self.accent == AccentArg::Flat {
                 for phrase in &mut utterance.phrases {
                     phrase.accent = Accent::Flat;
                 }
             }
             // 合成できない文があっても、残りの文は読み上げる。
-            match synthesize(&utterance, &self.settings, |p| {
+            match synthesize(&utterance, self.model.as_ref(), &self.settings, |p| {
                 self.pcm.extend_from_slice(p);
                 ControlFlow::Continue(())
             }) {

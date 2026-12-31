@@ -196,7 +196,7 @@ impl Output<'_> {
             let (sender, receiver) = mpsc::channel::<Vec<i16>>();
             scope.spawn(move || {
                 // 受け取る側がやめていたら、合成もやめる。合成できない文は飛ばす。
-                let _ = synthesize(utterance, settings, |pcm| {
+                let _ = synthesize(utterance, None, settings, |pcm| {
                     if sender.send(pcm.to_vec()).is_ok() {
                         Flow::Continue(())
                     } else {

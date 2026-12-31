@@ -2,12 +2,13 @@
 //!
 //! 1. [`momors_core::Predictor`] が漢字かな交じり文を仮名（点字の読みとマスあけ）にする。
 //! 2. [`pronounce()`] が、それを句に分け、数字と記号に読みを付ける。仮名は書き換えない。
-//! 3. [`layout`] が、音素の並びにする。アクセントの位置と無音の長さはここで決まる。
-//! 4. feature `koyori` では、`koyori` モジュールがそれを Koyori-TTS Nano で声にする。
+//! 3. [`accent`] のモデルがあれば、元の漢字も見て、下がる所と句の切れ目を推定する。
+//! 4. [`layout`] が、音素の並びにする。アクセントの位置と無音の長さはここで決まる。
+//! 5. feature `koyori` では、`koyori` モジュールがそれを Koyori-TTS Nano で声にする。
 //!
-//! momo 自身のアクセントの推定はまだ無く、句のアクセントはすべて [`Accent::Auto`] になる。
-//! 今は Koyori-TTS Nano の推定を借りている。
+//! [`accent`] のモデルが無いときは、仮名だけを見る Koyori-TTS Nano の推定を借りる。
 
+pub mod accent;
 #[cfg(feature = "koyori")]
 pub mod koyori;
 pub mod layout;

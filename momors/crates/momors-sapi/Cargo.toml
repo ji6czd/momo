@@ -1,0 +1,39 @@
+[package]
+name = "momors-sapi"
+publish = false
+version.workspace = true
+edition.workspace = true
+# Koyori-TTS Nano から移植した部分がある（momors-speech の NOTICE.md）。
+license = "BSD-3-Clause AND Apache-2.0"
+authors.workspace = true
+description = "SAPI 5 voice that reads Japanese with momors and Koyori-TTS Nano"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[features]
+default = []
+# これが無いと中身は空になる。Koyori-TTS Nano のソースが要る（`task speech:fetch`）。
+koyori = [
+    "dep:momors-core",
+    "dep:momors-speech",
+    "dep:windows",
+    "dep:windows-core",
+    "momors-speech/koyori",
+]
+
+[dependencies]
+momors-core = { workspace = true, optional = true }
+momors-speech = { path = "../momors-speech", optional = true }
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62.2", optional = true, features = [
+    "Win32_Foundation",
+    "Win32_Media_Audio",
+    "Win32_Media_Speech",
+    "Win32_System_Com",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Ole",
+    "Win32_System_Registry",
+] }
+windows-core = { version = "0.62.2", optional = true }

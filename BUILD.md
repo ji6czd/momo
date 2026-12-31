@@ -126,6 +126,46 @@ task esp:flash ESP_REV=v1
 - **シリアルポート**: 省略時は espflash が自動検出します。複数ある場合は `PORT=COM9 task esp:flash`
   のように指定してください。
 
+## 読み上げ（momors-speech、試作中）
+
+漢字かな交じり文を読み上げる `momo-speech` を作ります。音声合成には
+[Koyori-TTS Nano](https://github.com/yossy79/Koyori-TTS-Nano) を使います。C++ コンパイラが必要です。
+
+```bash
+task speech:build   # Koyori-TTS Nano の取得（初回のみ）とビルド
+momors/target/release/momo-speech --model-file dataset/basic_data_7_compact.mbm --speed 2 -o out.wav "今日はいい天気です。"
+```
+
+- `-o` を省略すると、読みと句だけを表示します。
+- `--accent` で、アクセントの決め方を選べます（`nano`・`phrase`・`flat`）。
+- 無音の長さは、場所ごとにミリ秒か `auto`（合成モデルが決める）で指定します。語の間は `--word-pause`、
+  読点は `--comma-pause`、文の後は `--sentence-pause` です。ほかの場所は `--help` で確認できます。
+- 語の間を 0 より長くすると、語ごとに句が切れ、アクセントも変わります。
+- 読み上げの速さは `--speed` で指定します（既定は 1.5 倍）。ミリ秒で指定した無音は、速さを変えても
+  同じ長さです。速さに合わせて伸び縮みさせるときは `--fixed-pauses=false` を付けます。
+- 取得済みのソースを使うときは、環境変数 `KOYORI_NANO_DIR` で場所を指定してビルドします
+  （`cargo build --release -p momors-speech --features koyori`）。版は `Taskfile.yml` の
+  `KOYORI_NANO_COMMIT` に合わせてください。
+- Koyori-TTS Nano のモデルと声には独自の利用条件（Koyori Model License 2.0、Koyori Voice Terms 1.0）が
+  あります。そのためリポジトリには含めていません。ビルドしたものを配布するときに添えるものは
+  [NOTICE.md](momors/crates/momors-speech/NOTICE.md) にあります。
+
+### SAPI 5 の音声として使う（Windows）
+
+NVDA など、SAPI 5 に対応した 64 ビットのソフトから「Momo Koyori」という音声で使えます。
+読みのモデルは、インストール済みの MOMO（`C:\Program Files\Momo\data`）のものを使います。
+
+```bash
+task sapi:install     # ビルドして入れる（管理者権限の確認が出ます）
+task sapi:uninstall   # 外す
+```
+
+- DLL は `C:\Program Files\MomoKoyori` に入ります。入れ直した後は、読み上げソフトを起動し直してください。
+- 速さ 0（NVDA では 50%）が `momo-speech` の既定（1.5 倍）です。10 で約 4 倍になります。
+- 別のモデルを使うときは、レジストリの
+  `HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Speech\Voices\Tokens\MomoKoyori` にある `ModelFile` を書き換えます。
+- 32 ビットのソフトでは使えません。
+
 ## バージョン番号の更新
 
 以下のコマンドでバージョン番号を更新します。

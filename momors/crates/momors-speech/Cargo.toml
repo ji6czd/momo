@@ -1,0 +1,26 @@
+[package]
+name = "momors-speech"
+publish = false
+version.workspace = true
+edition.workspace = true
+# Koyori-TTS Nano から移植した部分がある（momors-speech の NOTICE.md）。
+license = "BSD-3-Clause AND Apache-2.0"
+authors.workspace = true
+description = "Japanese text to TTS input (reading, phrases and accents) on top of momors-core"
+
+[[bin]]
+name = "momo-speech"
+path = "src/main.rs"
+
+[features]
+default = []
+# Koyori-TTS Nano で音を出す。C++ のソースは `task speech:fetch` で取得する（リポジトリには入れない）。
+koyori = ["dep:cc"]
+
+[dependencies]
+momors-core.workspace = true
+clap.workspace = true
+thiserror.workspace = true
+
+[build-dependencies]
+cc = { version = "1", optional = true }

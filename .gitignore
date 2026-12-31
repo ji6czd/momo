@@ -16,6 +16,9 @@ momors/crates/momors-esp32/.embuild/
 momors/crates/momors-esp32/sdkconfig
 momors/crates/momors-esp32/sdkconfig.old
 
+# momors-speech が使う Koyori-TTS Nano のソース（task speech:fetch で取得）
+momors/crates/momors-speech/vendor/
+
 # Claudeとかその他、あるいは作業用
 .Claude/
 .tokens/

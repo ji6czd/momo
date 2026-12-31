@@ -168,6 +168,49 @@ tasks:
     cmds:
       - espflash monitor {{if .PORT}}-p {{.PORT}}{{end}}
 
+  speech:fetch:
+    # モデルと声に独自の利用条件（Koyori Model License 2.0 / Koyori Voice Terms 1.0）があるので、
+    # リポジトリには入れず、版を固定して取得する。
+    desc: Fetch the Koyori-TTS Nano source (pinned commit) used by momors-speech
+    dir: momors/crates/momors-speech
+    vars:
+      KOYORI_NANO_COMMIT: 0566ff1cc0c8cd942f0d3f59c336371bf3045e62
+    status:
+      - test "$(git -C vendor/koyori-nano rev-parse --verify HEAD)" = "{{.KOYORI_NANO_COMMIT}}"
+    cmds:
+      - test -d vendor/koyori-nano/.git || git clone --no-checkout https://github.com/yossy79/Koyori-TTS-Nano.git vendor/koyori-nano
+      - git -C vendor/koyori-nano fetch --quiet origin {{.KOYORI_NANO_COMMIT}}
+      - git -C vendor/koyori-nano checkout --quiet --detach {{.KOYORI_NANO_COMMIT}}
+
+  speech:build:
+    desc: Build momo-speech (Japanese text to speech with Koyori-TTS Nano)
+    dir: momors
+    deps: [speech:fetch]
+    cmds:
+      - cargo build --release -p momors-speech --features koyori
+
+  sapi:build:
+    desc: Build the SAPI 5 voice "Momo Koyori" (64-bit)
+    dir: momors
+    platforms: [windows]
+    deps: [speech:fetch]
+    cmds:
+      - cargo build --release -p momors-sapi --features koyori
+
+  sapi:install:
+    # 登録に管理者権限が要るので、確認の画面（UAC）が出る。
+    desc: Install the SAPI 5 voice "Momo Koyori" on this PC (needs MOMO and administrator rights)
+    platforms: [windows]
+    deps: [sapi:build]
+    cmds:
+      - pwsh -NoProfile -File momors/crates/momors-sapi/install.ps1
+
+  sapi:uninstall:
+    desc: Remove the SAPI 5 voice "Momo Koyori"
+    platforms: [windows]
+    cmds:
+      - pwsh -NoProfile -File momors/crates/momors-sapi/install.ps1 -Uninstall
+
   vscode:
     desc: Compile VSCode extension (requires wasm task to have run first)
     dir: vscode-momo

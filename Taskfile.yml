@@ -189,6 +189,19 @@ tasks:
     cmds:
       - cargo build --release -p momors-speech --features koyori
 
+  accent:draft:
+    # 今ある行は書き換えない。Mecari が要るので、手元でだけ動かす（trainer/momo-accent-train/README.md）。
+    desc: Check dataset/accent_raw.tsv and append accent drafts for new sentences (needs Mecari)
+    deps: [rust:gen_tables]
+    cmds:
+      - uv run -p 3.13 --locked --project trainer/momo-accent-train python trainer/momo-accent-train/02_draft.py {{.CLI_ARGS}}
+
+  accent:train:
+    desc: Train the accent model used by momors-speech (dataset/accent.mba, CPU only)
+    deps: [rust:gen_tables]
+    cmds:
+      - uv run -p 3.13 --locked --project trainer/momo-accent-train python trainer/momo-accent-train/03_train.py {{.CLI_ARGS}}
+
   sapi:build:
     desc: Build the SAPI 5 voice "Momo Koyori" (64-bit)
     dir: momors

@@ -1,10 +1,10 @@
-"""下書き（accent_draft.tsv）からアクセントのモデルを学び、JSUT の人手のラベルで採点する。
+"""accent_raw.tsv からアクセントのモデルを学ぶ。
 
-    uv run --project momo-bert-train --no-sync --with ./momo-train \\
-        python tools/accent/03_train.py --work <作業用のフォルダー>
+    task accent:train
 
---work は 01_compare.py と同じもの（Koyori などの結果を、比べるために読む）。JSUT は採点だけに使う。
-採点は、読みが人手のラベルと全部の手法で一致した文だけで行い、重みは int8 に丸めてから使う。
+学習に要るのは dataset/ の basic_raw.tsv と accent_raw.tsv だけ。--work に 01_compare.py と同じ
+フォルダーを渡すと、JSUT の人手のラベルでも採点する（Koyori などの結果を、比べるために読む）。JSUT は
+採点だけに使う。採点は、読みが人手のラベルと全部の手法で一致した文だけで行い、重みは int8 に丸めてから使う。
 """
 
 import argparse
@@ -14,6 +14,7 @@ import importlib
 import random
 import time
 from collections import Counter
+from collections.abc import Callable
 from pathlib import Path
 
 import accent_lib as lib
@@ -24,11 +25,33 @@ import numpy as np
 from accent_model import Net, Sentence, save
 from torch import nn
 
-TEACHERS = {"Mecari": 1, "OpenJTalk": 2}
+STALE = 0.1  # 使えない文がこの割合を超えたら、学習しない
 
 
 def is_dev(text: str) -> bool:
     return int(hashlib.md5(text.encode()).hexdigest(), 16) % 10 == 0
+
+
+def read_rows() -> list[tuple[str, list, dict]]:
+    """(原文, 注釈どおりの読み, 句のアクセント)。マスターに無い文と、読みが合わない行は使わない。"""
+    accents = momo_data.load_accents()
+    annotated = momo_data.load()
+    out = []
+    missing = wrong = 0
+    for text, words in annotated:
+        if text not in accents:
+            missing += 1
+            continue
+        number, accent = accents[text]
+        try:
+            out.append((text, words, momo_data.read_accent(words, accent)))
+        except ValueError as e:
+            wrong += 1
+            print(f"{momo_data.ACCENTS.name} の {number} 行目 {e}")
+    print(f"アクセントがまだ無い文 {missing}、注釈と合わない行 {wrong}（どちらも学習に使わない）")
+    if missing + wrong > STALE * len(annotated):
+        raise SystemExit("使えない文が多すぎます。task accent:draft で下書きを足してください")
+    return out
 
 
 def agreement(data: list, guesses: list) -> float:
@@ -81,11 +104,36 @@ def train(net: Net, data: list, epochs: int, batch: int = 32, rate: float = 2e-3
     return average
 
 
+def score_jsut(work: Path, jsut: Path, guess: Callable[[list], list]) -> None:
+    """JSUT の人手のラベルで、Koyori と OpenJTalk と並べて採点する。"""
+    compare = importlib.import_module("01_compare")
+    gold = compare.load_gold(jsut)
+    texts = [t for _, t, _ in gold]
+    tested = [  # 行ごとの (行全体, 文の並び)
+        (Sentence(text, words), [Sentence(text, part) for _, part in momo_data.utterances(words)])
+        for text, words in zip(texts, momo_data.predict(texts))
+    ]
+    read = lambda name: [
+        lib.from_marks(x) for x in (work / f"{name}.txt").read_text("utf-8").splitlines()
+    ]
+    results = {"Koyori": read("Koyori"), "OpenJTalk": read("OpenJTalk"), "momo": guess(tested)}
+    mecari = read("Mecari")
+    moras = [lib.moras_of(p) for *_, p in gold]
+    common = [
+        i for i, m in enumerate(moras)
+        if all(lib.moras_of(r[i]) == m for r in (*results.values(), mecari))
+    ]
+    print(f"JSUT {len(common)} 文")
+    table = {n: lib.score([gold[i][2] for i in common], [r[i] for i in common]) for n, r in results.items()}
+    for key in table["momo"]:
+        print(f"  {key}: " + "、".join(f"{n} {t[key]:.1%}" for n, t in table.items()))
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawTextHelpFormatter)
-    ap.add_argument("--work", type=Path, required=True)
-    ap.add_argument("--out", type=Path, help="モデルの出力先（既定は --work の中）")
-    ap.add_argument("--teacher", choices=TEACHERS, default="Mecari")
+    ap.add_argument("--work", type=Path, help="JSUT でも採点するときの、作業用のフォルダー")
+    ap.add_argument("--out", type=Path, default=momo_data.ROOT / "dataset/accent.mba")
+    ap.add_argument("--min-agreement", type=float, default=0.0, help="先生との一致がこれより低ければ失敗にする")
     ap.add_argument("--width", type=int, default=192)
     ap.add_argument("--layers", type=int, default=4)
     ap.add_argument("--epochs", type=int, default=9)
@@ -97,14 +145,8 @@ def main() -> None:
     torch.manual_seed(args.seed)
     random.seed(args.seed)
 
-    draft = momo_data.ROOT / "dataset/accent_draft.tsv"
-    rows = [x.split("\t") for x in draft.read_text(encoding="utf-8").splitlines()[1:]]
-    annotated = momo_data.load()
-    if [t for t, _ in annotated] != [r[0] for r in rows]:
-        raise SystemExit("下書きが basic_raw.tsv より古いので、02_draft.py で作り直してください")
     learn, dev = [], []
-    for (text, words), row in zip(annotated, rows):
-        phrases = momo_data.read_draft(words, row[TEACHERS[args.teacher]])
+    for text, words, phrases in read_rows():
         for start, part in momo_data.utterances(words):
             sentence = Sentence(text, part)
             end = start + len(sentence.moras)
@@ -119,49 +161,29 @@ def main() -> None:
     print(f"学習 {len(learn)} 文、確認用 {len(dev)} 文、重み {sum(p.numel() for p in net.parameters())} 個")
     net = train(net, [(s.encode(chars, kana), *s.labels(p)) for s, p in learn], args.epochs)
 
-    lines = lambda data: [  # 行ごとの (行全体, 文の並び)
-        (Sentence(text, words), [Sentence(text, part) for _, part in momo_data.utterances(words)])
-        for text, words in data
-    ]
-
     def guess(data: list) -> list:
         """文ごとに点数を出し、行にまとめて句にする。"""
         scores = iter(net.scores([s.encode(chars, kana) for _, parts in data for s in parts]))
         return [line.phrases(np.concatenate([next(scores) for _ in parts])) for line, parts in data]
 
-    compare = importlib.import_module("01_compare")
-    gold = compare.load_gold(args.jsut)
-    texts = [t for _, t, _ in gold]
-    tested = lines(zip(texts, momo_data.predict(texts)))
-    results = {
-        name: [lib.from_marks(x) for x in (args.work / f"{name}.txt").read_text("utf-8").splitlines()]
-        for name in ("Koyori", "OpenJTalk")
-    }
     known = [(s, [s]) for s, _ in dev]
     before = agreement(dev, guess(known))
-    out = args.out or args.work / f"accent_{args.teacher}_{args.width}_{args.layers}.mba"
-    save(net, chars, kana, out)
+    save(net, chars, kana, args.out)
     after = agreement(dev, guess(known))
     print(f"先生との一致（確認用の文） {before:.1%} → int8 に丸めて {after:.1%}")
-    results["momo"] = guess(tested)
-    moras = [lib.moras_of(p) for *_, p in gold]
-    mecari = [lib.from_marks(x) for x in (args.work / "Mecari.txt").read_text("utf-8").splitlines()]
-    common = [
-        i for i, m in enumerate(moras)
-        if all(lib.moras_of(r[i]) == m for r in (*results.values(), mecari))
-    ]
-    print(f"JSUT {len(common)} 文")
-    table = {n: lib.score([gold[i][2] for i in common], [r[i] for i in common]) for n, r in results.items()}
-    for key in table["momo"]:
-        print(f"  {key}: " + "、".join(f"{n} {t[key]:.1%}" for n, t in table.items()))
 
     # Rust の計算が同じ点数になるか。
-    ours = net.scores([s.encode(chars, kana) for _, parts in tested for s in parts])
-    model = momo_data.ROOT / "dataset/basic_data_7.mbm"
-    theirs = [z for words in momo_data.morae(texts, str(model), str(out.resolve())) for w in words for z in w.scores]
-    gap = np.abs(np.concatenate(ours) - np.array(theirs)).max()
+    checked = [(t, words) for t, words in momo_data.load(accent=args.out) if is_dev(t)]
+    parts = [Sentence(t, part) for t, words in checked for _, part in momo_data.utterances(words)]
+    ours = np.concatenate(net.scores([s.encode(chars, kana) for s in parts]))
+    theirs = np.array([z for _, words in checked for w in words for z in w.scores])
+    gap = np.abs(ours - theirs).max()
     print(f"Rust との点数の差は、いちばん大きくて {gap:.1e}")
-    print(f"{out}（{out.stat().st_size / 1e6:.2f} MB）")
+    print(f"{args.out}（{args.out.stat().st_size / 1e6:.2f} MB）")
+    if args.work:
+        score_jsut(args.work, args.jsut, guess)
+    if gap > 1e-2 or after < args.min_agreement:
+        raise SystemExit("できたモデルが基準に届きません")
 
 
 if __name__ == "__main__":

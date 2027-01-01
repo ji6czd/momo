@@ -1,7 +1,7 @@
 """JSUT の人手のラベルを物差しに、アクセントの推定を比べる。
 
     uv run --no-project --python 3.13 --with "pyopenjtalk-plus[onnxruntime]" \
-        python tools/accent/01_compare.py --work <作業用のフォルダー>
+        python trainer/momo-accent-train/01_compare.py --work <作業用のフォルダー>
 
 比べるのは、読みが人手のラベルと一致した文だけ。JSUT のラベルは評価だけに使い、学習には使わない。
 Mecari は JSUT のラベルを学習しているとみられるので、その点数は精度の証拠にならない（README.md）。
@@ -52,7 +52,7 @@ def run_speech(texts: list[str], exe: str, model: str, wav: Path, extra: list[st
             out.append([])
         elif line.startswith("  "):
             out[-1].append(line.strip())
-    # 印の文も「ア↓」と表示されるので、次の文の先頭から除く。
+    # 印の文も「ア'」と表示されるので、次の文の先頭から除く。
     rows = [out[0]] + [rows[1:] for rows in out[1:-1]]
     assert len(rows) == len(texts), (len(rows), len(texts))
     return [lib.from_marks("|".join(r)) for r in rows]

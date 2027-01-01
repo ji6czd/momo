@@ -6,7 +6,7 @@
 //! 引数に momo のモデル（.mbm）を渡すと、1行に原文だけを書き、仮名は momo が推定する。
 //! 標準出力は1行1文の JSON で、句ごとに `[[拍,…],[原文の位置,…],後の区切り]`。
 //!
-//! さらにアクセントのモデル（.mba）を渡すと、句に拍ごとの点数 `[[下がる,切れ目],…]` を足す
+//! さらにアクセントのモデル（.mba）を渡すと（1つ目を `-` にすれば、注釈の仮名のまま）、句に拍ごとの点数 `[[下がる,切れ目],…]` を足す
 //! （Python の計算と同じになるかを確かめるため）。
 
 use std::error::Error;
@@ -19,6 +19,7 @@ use momors_speech::{Speech, Utterance, mora, pronounce, read};
 fn main() -> Result<(), Box<dyn Error>> {
     let predictor = std::env::args_os()
         .nth(1)
+        .filter(|model| model != "-")
         .map(|model| Predictor::load(PredictorConfig::new(model)))
         .transpose()?;
     let accent = std::env::args_os().nth(2).map(Model::load).transpose()?;

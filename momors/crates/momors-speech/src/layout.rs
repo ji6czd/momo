@@ -178,7 +178,7 @@ pub struct Phone {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Chunk {
     pub phones: Vec<Phone>,
-    /// 句とアクセント（`ハシ↓ヲ|ワタル↓` の形）。
+    /// 句とアクセント（`ハシ'ヲ|ワタル'` の形）。
     pub accent: String,
 }
 
@@ -468,7 +468,7 @@ fn chunk(groups: &[Group], start: Silence, question: bool) -> Chunk {
             for (i, mora) in group.morae.iter().enumerate() {
                 accent += mora.kana();
                 if i == group.peak {
-                    accent.push('↓');
+                    accent.push('\'');
                 }
                 for phone in mora.phones() {
                     let mut position = [0.0; 17];
@@ -631,12 +631,12 @@ mod tests {
         let mut u = utterance(&[("ハチジダ", Pause::Quote), ("ト", Pause::Sentence)]);
         u.phrases[0].joined = true;
         let accent = |pauses: &Pauses| lay(&u, pauses, 1.0, 64)[0].accent.clone();
-        assert_eq!(accent(&auto()), "ハ↓チジダト");
+        assert_eq!(accent(&auto()), "ハ'チジダト");
         let pauses = Pauses {
             quote: Length::Ms(50),
             ..auto()
         };
-        assert_eq!(accent(&pauses), "ハ↓チジダ、ト↓");
+        assert_eq!(accent(&pauses), "ハ'チジダ、ト'");
     }
 
     #[test]

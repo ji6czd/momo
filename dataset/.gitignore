@@ -2,8 +2,6 @@
 *.mbm
 *.mbmf
 *.mba
-# 自動で作るアクセントの下書き（tools/accent/02_draft.py）
-accent_draft.tsv
 # BERT 読みモードのモデル（momo-bert-*.zip を展開したもの）
 momo-bert/
 *.txt

@@ -157,7 +157,7 @@ NVDA など、SAPI 5 に対応した 64 ビットのソフトから「Momo Koyor
 そこに無いか、読み込めないときは、インストール済みの MOMO（`C:\Program Files\Momo\data`）のものを使います。
 
 アクセントのモデル `accent.mba` も同じ場所から探します。無ければ Koyori-TTS Nano の推定で話します。
-作り方は [tools/accent/README.md](tools/accent/README.md) にあります（リポジトリにもインストーラーにも入っていません）。
+`task accent:train` で作れます（CPU で5分ほど。[説明](trainer/momo-accent-train/README.md)）。リポジトリにもインストーラーにも入っていません。
 `momo-speech` では `--accent-file` で渡します。
 
 ```bash

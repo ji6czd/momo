@@ -17,6 +17,7 @@ from momo_train.name_dict import parse_name_marks
 from momo_train.trainer import process_line_to_tsv
 
 ROOT = Path(__file__).resolve().parents[2]
+ACCENTS = ROOT / "dataset/accent_raw.tsv"
 BREATH = {"Bracket", "Symbol", "Comma", "Sentence", "Question"}
 NUMERALS = {"KANJI", "JAPANESE_NUMERIC"}  # 「二十三」の 十 など、読まない位取りの字
 ENDS = {"Sentence", "Question"}
@@ -85,11 +86,14 @@ def utterances(words: list[Word]) -> list[tuple[int, list[Word]]]:
     return [(start, part) for start, part in out if any(w.moras for w in part)]
 
 
-def load(raw: Path = ROOT / "dataset/basic_raw.tsv") -> list[tuple[str, list[Word]]]:
-    """basic_raw.tsv の注釈どおりの読み。"""
+def load(
+    raw: Path = ROOT / "dataset/basic_raw.tsv", accent: Path | None = None
+) -> list[tuple[str, list[Word]]]:
+    """basic_raw.tsv の注釈どおりの読み。`accent`（.mba）を渡すと、Rust で計算した点数も付ける。"""
     lines = [x for x in raw.read_text(encoding="utf-8").splitlines() if x.strip() and x[0] != "#"]
     data = [annotation(line) for line in lines]
-    words = morae([f"{t}\t{k}\t{','.join(map(str, s))}" for t, k, s in data])
+    extra = ["-", str(accent.resolve())] if accent else []
+    words = morae([f"{t}\t{k}\t{','.join(map(str, s))}" for t, k, s in data], *extra)
     return [(t, w) for (t, *_), w in zip(data, words)]
 
 
@@ -98,12 +102,36 @@ def predict(texts: list[str], model: Path = ROOT / "dataset/basic_data_7.mbm") -
     return morae(texts, str(model))
 
 
-def read_draft(words: list[Word], draft: str) -> dict[tuple[int, int], int]:
-    """`02_draft.py` の1文の下書き → 使える句だけの (始まり, 終わり) → 下がる拍。"""
+def load_accents() -> dict[str, tuple[int, str]]:
+    """アクセントのマスター（accent_raw.tsv）。原文 → (行番号, アクセント)。"""
+    out: dict[str, tuple[int, str]] = {}
+    for number, line in enumerate(ACCENTS.read_text(encoding="utf-8").splitlines(), 1):
+        if not line.strip() or line[0] == "#":
+            continue
+        text, tab, accent = line.partition("\t")
+        if not tab or "\t" in accent:
+            raise SystemExit(f"{ACCENTS.name} の {number} 行目：「原文 TAB アクセント」の形ではありません")
+        if text in out:
+            raise SystemExit(f"{ACCENTS.name} の {number} 行目：{out[text][0]} 行目と同じ文です")
+        out[text] = number, accent
+    return out
+
+
+def read_accent(words: list[Word], accent: str) -> dict[tuple[int, int], int]:
+    """マスターの1文のアクセント → 使える句だけの (始まり, 終わり) → 下がる拍。
+
+    書き方の誤りや、注釈の読みとの食い違いがあれば ValueError。
+    """
     moras = [m for w in words for m in w.moras]
+    breaths, n = set(), 0
+    for w in words:
+        n += len(w.moras)
+        if n and w.pause in BREATH:
+            breaths.add(n)
     out = {}
     at = start = nucleus = 0
     known = True
+    marked = set()
 
     def close() -> None:
         nonlocal start, nucleus
@@ -112,21 +140,33 @@ def read_draft(words: list[Word], draft: str) -> dict[tuple[int, int], int]:
         start, nucleus = at, 0
 
     i = 0
-    while i < len(draft):
-        c = draft[i]
-        if at < len(moras) and draft.startswith(moras[at], i):
+    while i < len(accent):
+        c = accent[i]
+        if at < len(moras) and accent.startswith(moras[at], i):
             i += len(moras[at])
             at += 1
             continue
-        if c == "↓":
+        here = f"「{accent[max(0, i - 8) : i]}」の後"
+        if c == "'":
+            if at == start:
+                raise ValueError(f"{here}：句の頭に ' があります")
+            if nucleus:
+                raise ValueError(f"{here}：1つの句に ' が2つあります")
             nucleus = at - start
         elif c in "|、。？[]":
             close()
             if c in "[]":
                 known = c == "]"
+            elif c != "|":
+                marked.add(at)
         else:
-            raise ValueError(f"下書きと注釈の仮名が違います: {draft}")
+            want = f"「{moras[at]}」" if at < len(moras) else "文の終わり"
+            raise ValueError(f"{here}：注釈では{want}ですが「{c}」です")
         i += 1
     close()
-    assert at == len(moras), draft
+    if at != len(moras):
+        raise ValueError(f"注釈の「{''.join(moras[at : at + 8])}」から後がありません")
+    if wrong := sorted(marked ^ breaths):
+        before = "".join(moras[max(0, wrong[0] - 8) : wrong[0]])
+        raise ValueError(f"「{before}」の後：、。？ の有無が注釈と違います")
     return out

@@ -1,7 +1,7 @@
 //! momo のアクセントのモデル（`.mba`）。
 //!
 //! 元の漢字と仮名から、拍ごとに「直後で下がる」「直後が句の切れ目」の 2 つの点数を出す。句への分け方は
-//! [`crate::layout`] が決める。手がかりの作り方とネットワークは `tools/accent/accent_model.py` と同じで、
+//! [`crate::layout`] が決める。手がかりの作り方とネットワークは `trainer/momo-accent-train/accent_model.py` と同じで、
 //! 片方だけを変えてはいけない。
 
 use std::collections::HashMap;

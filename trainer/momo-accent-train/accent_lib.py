@@ -77,10 +77,10 @@ def finish(phrases: list[Phrase]) -> list[Phrase]:
 
 
 def from_marks(text: str) -> list[Phrase]:
-    """`momo-speech` の表示（`ハシ↓ヲ|ワタル↓`）から。"""
+    """`momo-speech` の表示（`ハシ'ヲ|ワタル'`）から。"""
     out = []
     for part in re.split(r"[|、。/？\s]+", text):
-        before, mark, _ = part.partition("↓")
+        before, mark, _ = part.partition("'")
         nucleus = len(split_moras(before)) if mark else 0
         out.append(Phrase(split_moras(part), nucleus))
     return finish(out)
@@ -198,7 +198,7 @@ def heights(phrases: list[Phrase]) -> list[int]:
 def marks(phrases: list[Phrase]) -> str:
     """人が読む形。"""
     return "|".join(
-        "".join(m + ("↓" if i == p.nucleus else "") for i, m in enumerate(p.moras, 1))
+        "".join(m + ("'" if i == p.nucleus else "") for i, m in enumerate(p.moras, 1))
         for p in phrases
     )
 

@@ -82,6 +82,39 @@ jobs:
           path: |
             dataset/basic_data_*.mbm
 
+  # 読み上げ(momors-speech)のアクセントのモデル。.mbm とは別に学習するので、並べて走らせる。
+  accent:
+    if: ${{ !startsWith(github.ref, 'refs/tags/release/') }}
+    runs-on: ubuntu-latest
+    env:
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@v7
+
+      # 学習データの拍は、読み上げと同じ Rust の処理で作る。
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v9.0.0
+        with:
+          python-version: "3.13"
+
+      - name: Set up Task
+        uses: arduino/setup-task@v3.0.0
+        with:
+          repo-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Train accent model
+        shell: bash
+        run: task accent:train -- --threads "$(nproc)" --min-agreement 0.83
+
+      - name: Upload accent model
+        uses: actions/upload-artifact@v7
+        with:
+          name: accent-model
+          path: dataset/accent.mba
+
   windows:
     needs: [train]
     runs-on: windows-latest

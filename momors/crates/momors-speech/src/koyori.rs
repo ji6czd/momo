@@ -75,7 +75,7 @@ type Row = [c_float; 18];
 /// 1 文を合成し、できた分（128 標本ずつ）から順に `sink` へ渡す。`sink` が `Break` を返すと、
 /// そこで合成をやめて正常に終わる。`accent` が無ければ、アクセントは Nano のモデルで推定する。
 ///
-/// 戻り値は、実際に使った句とアクセント（`ハシ↓ヲ|ワタル↓` の形）。一度に合成できる長さを超えた文は
+/// 戻り値は、実際に使った句とアクセント（`ハシ'ヲ|ワタル'` の形）。一度に合成できる長さを超えた文は
 /// 分けて合成するので、複数になる。読むものの無い文では空になる。
 pub fn synthesize<F: FnMut(&[i16]) -> ControlFlow<()>>(
     utterance: &Utterance,
@@ -307,7 +307,9 @@ mod tests {
                 };
                 let chunks = chunks(&utterance(text), None, &settings);
                 assert_eq!(chunks.len(), 1, "{text}");
-                assert_eq!(accent.to_str(), Ok(&*chunks[0].accent));
+                // Nano は、下がる所を `↓` で表す。
+                let accent = accent.to_str().unwrap().replace('↓', "'");
+                assert_eq!(accent, chunks[0].accent);
                 assert_eq!(rows(&chunks[0]), expected[..n as usize], "{text}");
             }
         }
@@ -357,7 +359,7 @@ mod tests {
         let ignore = |_: &[i16]| ControlFlow::Continue(());
         let accents = synthesize(&utterance(&text), None, &at(1.0), ignore).unwrap();
         assert!(accents.len() > 1);
-        let kana = accents.concat().replace(['↓', '|'], "");
+        let kana = accents.concat().replace(['\'', '|'], "");
         assert_eq!(kana, "ハナオカノハハワ".repeat(10));
         let ratio = samples(&text, &at(1.0)) as f64 / samples(&text, &at(3.0)) as f64;
         assert!((2.5..3.5).contains(&ratio), "{ratio}");

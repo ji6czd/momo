@@ -51,7 +51,12 @@ fn run(cli: &Cli) -> Result<(), String> {
             .lock()
             .lines()
             .collect::<Result<_, _>>()
-            .map_err(|e| e.to_string())?,
+            .map_err(|e| match e.kind() {
+                io::ErrorKind::InvalidData => {
+                    "文章の文字コードが UTF-8 ではありません。UTF-8 で保存し直してください".into()
+                }
+                _ => e.to_string(),
+            })?,
     };
     #[cfg(feature = "koyori")]
     let mut voice = voice::Voice::new(&cli.voice)?;

@@ -212,6 +212,10 @@ jobs:
       - name: Build Windows installer
         run: task dist:msi
 
+      # インストールせずに使える、音声だけの ZIP。
+      - name: Package momo-speech
+        run: task dist:speech
+
       - name: Build Python (pyo3) wheel
         run: task dist:pyo3
 

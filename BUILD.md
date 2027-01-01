@@ -168,6 +168,15 @@ MOMO_DATASET_DIR=dataset momors/target/release/momo-speech --speed 2 -o out.wav 
   あります。そのためリポジトリには含めていません。ビルドしたものを配布するときに添えるものは
   [NOTICE.md](momors/crates/momors-speech/NOTICE.md) にあります。
 
+### インストールせずに使える ZIP（Windows）
+
+`momo-speech`・モデル・説明書・権利表示をまとめた ZIP を `dist/` に作ります。展開すればそのまま使えます。
+説明書の元は [README-windows.txt](momors/crates/momors-speech/README-windows.txt) です。
+
+```bash
+task dist:speech
+```
+
 ### SAPI 5 の音声として使う（Windows）
 
 NVDA など、SAPI 5 に対応した 64 ビットのソフトから「Momo Koyori」という音声で使えます。

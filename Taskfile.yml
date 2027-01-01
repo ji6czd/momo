@@ -554,9 +554,6 @@ tasks:
       GUI_BIN: "{{.ROOT_DIR}}/momo-gui/bin/Release/net10.0-windows/publish"
       EDITOR_BIN: "{{.ROOT_DIR}}/momo-editor/bin/Release/net10.0-windows/publish"
       DATA: "{{.ROOT_DIR}}/dataset"
-      SPEECH: "{{.ROOT_DIR}}/momors/crates/momors-speech"
-      KOYORI: "{{.ROOT_DIR}}/momors/crates/momors-speech/vendor/koyori-nano"
-      KOYORI_LICENSES: "{{.ROOT_DIR}}/momo-installer/stage/licenses/MomoKoyori"
     preconditions:
       - sh: '[ -f "{{.DATA}}/accent.mba" ]'
         msg: "{{.DATA}}/accent.mba がありません（task accent:train で作ってください）"
@@ -585,12 +582,54 @@ tasks:
       # momo.exe と momors_ffi.dll に静的に組み込んだ ONNX Runtime（feature bert）のライセンス文言
       - cp "{{.ROOT_DIR}}/momors/crates/momors-bert/licenses/onnxruntime-LICENSE.txt" "{{.STAGE}}/licenses/"
       - cp "{{.ROOT_DIR}}/momors/crates/momors-bert/licenses/onnxruntime-ThirdPartyNotices.txt" "{{.STAGE}}/licenses/"
-      # 音声「Momo Koyori」に添えるもの（momors-speech の NOTICE.md）。元の並びのまま写す。
-      - mkdir -p "{{.KOYORI_LICENSES}}/licenses" "{{.KOYORI_LICENSES}}/Koyori-TTS-Nano/speakers/koyori" "{{.KOYORI_LICENSES}}/Koyori-TTS-Nano/models/frontend"
-      - cp "{{.SPEECH}}/NOTICE.md" "{{.KOYORI_LICENSES}}/"
-      - cp "{{.SPEECH}}/licenses/Apache-2.0.txt" "{{.KOYORI_LICENSES}}/licenses/"
+      - task: koyori:licenses
+        vars:
+          OUT: "{{.STAGE}}/licenses/MomoKoyori"
+
+  koyori:licenses:
+    # 音声を組み込んだものに添える文書（momors-speech の NOTICE.md）。リンクが切れないよう、元の並びのまま写す。
+    internal: true
+    vars:
+      SPEECH: "{{.ROOT_DIR}}/momors/crates/momors-speech"
+    cmds:
+      - mkdir -p "{{.OUT}}/licenses" "{{.OUT}}/Koyori-TTS-Nano/speakers/koyori" "{{.OUT}}/Koyori-TTS-Nano/models/frontend"
+      - cp "{{.SPEECH}}/NOTICE.md" "{{.OUT}}/"
+      - cp "{{.SPEECH}}/licenses/Apache-2.0.txt" "{{.OUT}}/licenses/"
       - for: [LICENSE, NOTICE, LICENSE-model.md, LICENSING.md, THIRD_PARTY_NOTICES.md, speakers/koyori/NOTICE.md, speakers/koyori/tatoeba.tsv, models/frontend/DICTIONARY-COPYING.txt]
-        cmd: cp "{{.KOYORI}}/{{.ITEM}}" "{{.KOYORI_LICENSES}}/Koyori-TTS-Nano/{{.ITEM}}"
+        cmd: cp "{{.SPEECH}}/vendor/koyori-nano/{{.ITEM}}" "{{.OUT}}/Koyori-TTS-Nano/{{.ITEM}}"
+
+  dist:speech:
+    # インストールせずに使う人のためのもの。SAPI 5 の音声はインストーラに入れる。
+    desc: Create a ready-to-run ZIP of momo-speech (Windows) in dist/
+    platforms: [windows]
+    vars:
+      VERSION:
+        sh: grep '^version' momors/Cargo.toml | head -1 | sed 's/version = "\(.*\)"/\1/'
+      NAME: "momo-koyori-{{.VERSION}}-windows-x64"
+      OUT: "{{.ROOT_DIR}}/dist"
+      STAGE: "{{.ROOT_DIR}}/dist/speech/{{.NAME}}"
+    preconditions:
+      - sh: '[ -f dataset/basic_data_7_compact.mbm ] && [ -f dataset/accent.mba ]'
+        msg: "dataset にモデルがありません（task train と task accent:train で作ってください）"
+    deps: [speech:build]
+    cmds:
+      - rm -rf "{{.OUT}}/speech"
+      - mkdir -p "{{.STAGE}}/data" "{{.STAGE}}/licenses"
+      - cp momors/target/release/momo-speech.exe "{{.STAGE}}/"
+      - cp dataset/basic_data_7_compact.mbm dataset/accent.mba "{{.STAGE}}/data/"
+      # メモ帳などで開けるように、BOM と CRLF を付ける。
+      - >-
+        uv run --no-project python -c "import sys, pathlib;
+        text = pathlib.Path(sys.argv[1]).read_text(encoding='utf-8');
+        pathlib.Path(sys.argv[2]).write_text(text, encoding='utf-8-sig', newline=chr(13) + chr(10))"
+        momors/crates/momors-speech/README-windows.txt "{{.STAGE}}/README.txt"
+      - cp LICENSE "{{.STAGE}}/licenses/momo-LICENSE.txt"
+      - cd momors && uv run --no-project tools/gen_rust_notices.py "{{.STAGE}}/licenses/rust-libraries.txt" -p momors-speech --features koyori
+      - task: koyori:licenses
+        vars:
+          OUT: "{{.STAGE}}/licenses/MomoKoyori"
+      - rm -f "{{.OUT}}/{{.NAME}}.zip"
+      - cd "{{.OUT}}/speech" && uv run --no-project python -m zipfile -c "../{{.NAME}}.zip" "{{.NAME}}"
 
   dist:stage:bert:
     desc: Stage the BERT model (dataset/momo-bert/) for the BERT edition installer (after dist:stage)

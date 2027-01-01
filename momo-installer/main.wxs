@@ -442,7 +442,7 @@
                 <Feature
                     Id='BertReading'
                     Title='BERT 読みモード'
-                    Description='momo コマンドの BERT 読みモード (--bert) で使うモデルをインストールします。漢字の読みを文脈から推論します。'
+                    Description='文全体を見て、漢字の読みとマスあけを決めるモデルです。点字エディタでの点訳が正確になります。momo コマンドでは --bert を付けると使えます。'
                     Level='1'
                     AllowAdvertise='no'
                     Absent='allow'>

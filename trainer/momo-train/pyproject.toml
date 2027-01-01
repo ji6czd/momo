@@ -14,7 +14,6 @@ requires = ["uv_build>=0.11.0,<0.12.0"]
 build-backend = "uv_build"
 [project.scripts]
 trainer = "momo_train.cli:main"
-lookup = "momo_train.lookup:main"
 makedic = "momo_train.makedic:main"
 
 [tool.pytest.ini_options]

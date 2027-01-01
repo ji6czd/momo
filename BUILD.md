@@ -53,8 +53,23 @@ Rust版のWindowsパッケージを作成できます。wingetなどでインス
 下記のコマンドでWindows用のインストーラを生成できます。
 
 ```bash
+task train          # 読みのモデル
+task accent:train   # 音声「Momo Koyori」のアクセントのモデル（CPU で5分ほど）
 task dist:msi
 ```
+
+WiX Toolset v3.14、.NET 10 SDK、C++ コンパイラが必要です。モデルがすでにあれば、`task dist:msi` だけで作れます。
+
+インストールのときに、次のものを選べます。読みのモデルは、どれを選んでも入ります。
+
+| 機能（`ADDLOCAL` の名前） | 入るもの |
+| --- | --- |
+| 点訳ツール（`Tools`） | エディタ、点字変換、`momo` コマンド、点字のフォント。.NET 10 Windows Desktop Runtime が必要 |
+| PATH（`EnvironmentPath`）、関連付け（`FileAssociation`） | 点訳ツールと一緒に使う設定 |
+| 音声 Momo Koyori（`Koyori`） | SAPI 5 の音声と、アクセントのモデル |
+
+画面を出さずに音声だけを入れるときは、管理者のコマンドプロンプトで
+`msiexec /i Momo-<版>-x64.msi /qn ADDLOCAL=Application,Koyori` を実行します。
 
 ## ESP32-P4 ファームウェア（momors-esp32）
 
@@ -157,8 +172,14 @@ NVDA など、SAPI 5 に対応した 64 ビットのソフトから「Momo Koyor
 そこに無いか、読み込めないときは、インストール済みの MOMO（`C:\Program Files\Momo\data`）のものを使います。
 
 アクセントのモデル `accent.mba` も同じ場所から探します。無ければ Koyori-TTS Nano の推定で話します。
-`task accent:train` で作れます（CPU で5分ほど。[説明](trainer/momo-accent-train/README.md)）。リポジトリにもインストーラーにも入っていません。
+`task accent:train` で作れます（CPU で5分ほど。[説明](trainer/momo-accent-train/README.md)）。リポジトリには入れていません。
 `momo-speech` では `--accent-file` で渡します。
+
+MOMO のインストーラで「音声 Momo Koyori」を選ぶと入ります。この音声で読ませたまま、新しい版に更新できます。
+アンインストールするときは声が止まるので、先に読み上げソフトの音声を別のものに切り替えてください。
+声が止まってしまったときは、読み上げソフトで別の音声に切り替えてから Momo Koyori に戻すと、声が出るようになります。
+
+開発中のものを試すときは、次のコマンドを使います。
 
 ```bash
 task sapi:install     # ビルドして入れる（管理者権限の確認が出ます）
@@ -166,6 +187,8 @@ task sapi:uninstall   # 外す
 ```
 
 - DLL は `C:\Program Files\MomoKoyori` に入ります。入れ直した後は、読み上げソフトを起動し直してください。
+- 音声の登録は1つだけなので、インストーラの音声と両方を入れると、後に入れた方が使われます。
+  インストーラの音声に戻すときは、`task sapi:uninstall` のあと、インストーラをもう一度実行して「修復」を選びます。
 - 速さ 0（NVDA では 50%）が `momo-speech` の既定（1.5 倍）です。10 で約 4 倍になります。
 - モデルは medium です。変えるときは、レジストリの
   `HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Speech\Voices\Tokens\MomoKoyori` にある `ModelFile` を、

@@ -43,11 +43,29 @@
 
         <!-- AllowSameVersionUpgrades: 同じバージョンの通常版と BERT 版を入れ替えられるようにする。
              ProductCode はビルドごとに変わるので、これが無いと同じバージョンの別の版が
-             取り除かれずに両方とも入ってしまう。 -->
+             取り除かれずに両方とも入ってしまう。
+             Schedule: 新しい版を入れてから、古い版だけが持つものを取り除く。先に取り除くと、音声の登録が
+             いったん消え、「Momo Koyori」で読んでいるスクリーンリーダーは、起動し直すまで声を出せなくなる
+             (2027-01-01 に JAWS で起きた)。この順序では、Guid が同じコンポーネントは残るので、次を守ること。
+               - 入れる場所やレジストリのキーが同じなら、Guid を変えない。変えると、古い版を取り除くときに、
+                 入れたばかりのものが消える。
+               - コンポーネントからファイルを外したら、RemoveFile を書く。書かないと古いファイルが残る。 -->
         <MajorUpgrade
-            Schedule='afterInstallInitialize'
+            Schedule='afterInstallExecute'
             AllowSameVersionUpgrades='yes'
             DowngradeErrorMessage='新しいバージョンの [ProductName] がすでにインストールされています。'/>
+
+        <!-- 前の版のファイルに上書きするので、版が同じでも入れ直す (e)。既定の o では、版番号を
+             上げていない momo-gui.dll や Momo.Ffi.dll が古いまま残る。 -->
+        <Property Id='REINSTALLMODE' Value='emus'/>
+
+        <!-- 音声の DLL は、更新のときもスクリーンリーダーが使っている。何も指定しないと、使用中の
+             ソフトは終了させられ、読み上げが止まる（画面を出さない更新で確かめた）。DLL は
+             版ごとに別の名前なので、終了させなくても更新できる。
+             Disable でも終了はしないが、使用中のファイルを調べるのに1分以上かかる。 -->
+        <Property Id='MSIRESTARTMANAGERCONTROL' Value='DisableShutdown'/>
+        <!-- 使用中のソフトを知らせる画面が出たときも、「終了しない」を選んだ状態にしておく。 -->
+        <SetProperty Id='WixUIRMOption' Value='DontUseRM' Sequence='ui' Before='AppSearch'/>
 
         <Media Id='1' Cabinet='media1.cab' EmbedCab='yes'/>
 
@@ -172,6 +190,33 @@
                                   DiskId='1'
                                   Source='$(var.StageDir)\bin\momo-gui.runtimeconfig.json'/>
                         </Component>
+                        <!-- SAPI 5 の音声「Momo Koyori」。モデルは、環境変数 MOMO_DATASET_DIR の次に、
+                             この DLL から見た ..\data を探す。
+                             更新のとき、前の版の DLL はスクリーンリーダーが使っていて上書きできない。版ごとに
+                             名前を変えて並べて置き、前の版の DLL は最後に取り除く。Guid は場所と名前から決まる。 -->
+                        <Component Id='MomoKoyoriDll' Guid='*'>
+                            <File Id='MomorsSapiDll'
+                                  Name='momors_sapi-$(var.Version).dll'
+                                  DiskId='1'
+                                  Source='$(var.StageDir)\bin\momors_sapi.dll'
+                                  KeyPath='yes'/>
+                        </Component>
+                        <!-- 音声の登録。更新のときに消えないよう、DLL とは別のコンポーネントにし、Guid は変えない。
+                             値は momors-sapi の src/register.rs と同じにする（テストで比べている）。 -->
+                        <Component Id='MomoKoyori' Guid='A1D0B7C4-5E2F-4C39-8B16-7F3E9D24C5A8'>
+                            <RegistryValue Root='HKLM' Type='string' KeyPath='yes' Key='SOFTWARE\Classes\CLSID\{7C5A3B1E-92D4-4F0B-A6C8-3E1D5F7B9A24}' Value='Momo Koyori SAPI 5 engine'/>
+                            <RegistryValue Root='HKLM' Type='string' Key='SOFTWARE\Classes\CLSID\{7C5A3B1E-92D4-4F0B-A6C8-3E1D5F7B9A24}\InprocServer32' Value='[#MomorsSapiDll]'/>
+                            <RegistryValue Root='HKLM' Type='string' Key='SOFTWARE\Classes\CLSID\{7C5A3B1E-92D4-4F0B-A6C8-3E1D5F7B9A24}\InprocServer32' Name='ThreadingModel' Value='Both'/>
+                            <RegistryValue Root='HKLM' Type='string' Key='SOFTWARE\Microsoft\Speech\Voices\Tokens\MomoKoyori' Value='Momo Koyori - Japanese'/>
+                            <RegistryValue Root='HKLM' Type='string' Key='SOFTWARE\Microsoft\Speech\Voices\Tokens\MomoKoyori' Name='411' Value='Momo Koyori - 日本語'/>
+                            <RegistryValue Root='HKLM' Type='string' Key='SOFTWARE\Microsoft\Speech\Voices\Tokens\MomoKoyori' Name='CLSID' Value='{7C5A3B1E-92D4-4F0B-A6C8-3E1D5F7B9A24}'/>
+                            <RegistryValue Root='HKLM' Type='string' Key='SOFTWARE\Microsoft\Speech\Voices\Tokens\MomoKoyori' Name='ModelFile' Value='basic_data_7_compact.mbm'/>
+                            <RegistryValue Root='HKLM' Type='string' Key='SOFTWARE\Microsoft\Speech\Voices\Tokens\MomoKoyori\Attributes' Name='Name' Value='Momo Koyori'/>
+                            <RegistryValue Root='HKLM' Type='string' Key='SOFTWARE\Microsoft\Speech\Voices\Tokens\MomoKoyori\Attributes' Name='Vendor' Value='Momo'/>
+                            <RegistryValue Root='HKLM' Type='string' Key='SOFTWARE\Microsoft\Speech\Voices\Tokens\MomoKoyori\Attributes' Name='Language' Value='411'/>
+                            <RegistryValue Root='HKLM' Type='string' Key='SOFTWARE\Microsoft\Speech\Voices\Tokens\MomoKoyori\Attributes' Name='Gender' Value='Female'/>
+                            <RegistryValue Root='HKLM' Type='string' Key='SOFTWARE\Microsoft\Speech\Voices\Tokens\MomoKoyori\Attributes' Name='Age' Value='Adult'/>
+                        </Component>
                         <!-- .mbr ファイルの関連付け（任意機能）。
                              ダブルクリックや「プログラムから開く」で MomoEditor.exe が
                              起動するようにする。レジストリのみの独立コンポーネントなので、
@@ -201,6 +246,64 @@
                     </Directory>
 
                     <Directory Id='Licenses' Name='licenses'>
+                        <!-- Momo のライセンスと、組み込んだ Rust のライブラリの権利表示 -->
+                        <Component Id='MomoLicense' Guid='3B9E6F12-C4A7-4D58-A0E3-8D1F5B72C690'>
+                            <File Id='MomoLicenseTxt'
+                                  Name='momo-LICENSE.txt'
+                                  DiskId='1'
+                                  Source='$(var.StageDir)\licenses\momo-LICENSE.txt'
+                                  KeyPath='yes'/>
+                            <File Id='RustLibrariesTxt'
+                                  Name='rust-libraries.txt'
+                                  DiskId='1'
+                                  Source='$(var.StageDir)\licenses\rust-libraries.txt'/>
+                        </Component>
+                        <!-- Momo Koyori に添えるもの。何が要るかは momors-speech の NOTICE.md にある。
+                             文書どうしのリンクが切れないよう、元の並びのまま入れる。 -->
+                        <Directory Id='KoyoriLicenses' Name='MomoKoyori'>
+                            <Component Id='KoyoriNotice' Guid='5D7A2C80-1E94-4B6F-93D5-C60B8E4F1A27'>
+                                <File Id='KoyoriNoticeMd' Name='NOTICE.md' DiskId='1' KeyPath='yes'
+                                      Source='$(var.StageDir)\licenses\MomoKoyori\NOTICE.md'/>
+                            </Component>
+                            <Directory Id='KoyoriApache' Name='licenses'>
+                                <Component Id='KoyoriApacheLicense' Guid='E84C1F39-6B0D-4A72-B5E8-2F97D3A6C014'>
+                                    <File Id='KoyoriApacheTxt' Name='Apache-2.0.txt' DiskId='1' KeyPath='yes'
+                                          Source='$(var.StageDir)\licenses\MomoKoyori\licenses\Apache-2.0.txt'/>
+                                </Component>
+                            </Directory>
+                            <Directory Id='KoyoriNano' Name='Koyori-TTS-Nano'>
+                                <Component Id='KoyoriNanoLicenses' Guid='0C63E5B8-F7D1-4E2A-8A49-B15D9C70E3F6'>
+                                    <File Id='KoyoriNanoLicense' Name='LICENSE' DiskId='1' KeyPath='yes'
+                                          Source='$(var.StageDir)\licenses\MomoKoyori\Koyori-TTS-Nano\LICENSE'/>
+                                    <File Id='KoyoriNanoNotice' Name='NOTICE' DiskId='1'
+                                          Source='$(var.StageDir)\licenses\MomoKoyori\Koyori-TTS-Nano\NOTICE'/>
+                                    <File Id='KoyoriNanoModelLicense' Name='LICENSE-model.md' DiskId='1'
+                                          Source='$(var.StageDir)\licenses\MomoKoyori\Koyori-TTS-Nano\LICENSE-model.md'/>
+                                    <File Id='KoyoriNanoLicensing' Name='LICENSING.md' DiskId='1'
+                                          Source='$(var.StageDir)\licenses\MomoKoyori\Koyori-TTS-Nano\LICENSING.md'/>
+                                    <File Id='KoyoriNanoThirdParty' Name='THIRD_PARTY_NOTICES.md' DiskId='1'
+                                          Source='$(var.StageDir)\licenses\MomoKoyori\Koyori-TTS-Nano\THIRD_PARTY_NOTICES.md'/>
+                                </Component>
+                                <Directory Id='KoyoriNanoSpeakers' Name='speakers'>
+                                    <Directory Id='KoyoriNanoSpeaker' Name='koyori'>
+                                        <Component Id='KoyoriVoiceTerms' Guid='92F1D4A6-3C8B-4570-BE27-E6A05C7D8B13'>
+                                            <File Id='KoyoriVoiceTermsMd' Name='NOTICE.md' DiskId='1' KeyPath='yes'
+                                                  Source='$(var.StageDir)\licenses\MomoKoyori\Koyori-TTS-Nano\speakers\koyori\NOTICE.md'/>
+                                            <File Id='KoyoriTatoeba' Name='tatoeba.tsv' DiskId='1'
+                                                  Source='$(var.StageDir)\licenses\MomoKoyori\Koyori-TTS-Nano\speakers\koyori\tatoeba.tsv'/>
+                                        </Component>
+                                    </Directory>
+                                </Directory>
+                                <Directory Id='KoyoriNanoModels' Name='models'>
+                                    <Directory Id='KoyoriNanoFrontend' Name='frontend'>
+                                        <Component Id='KoyoriDictionaryLicense' Guid='47B8E0D3-A926-4F1C-9D64-0E3C7A5F2B98'>
+                                            <File Id='KoyoriDictionaryCopying' Name='DICTIONARY-COPYING.txt' DiskId='1' KeyPath='yes'
+                                                  Source='$(var.StageDir)\licenses\MomoKoyori\Koyori-TTS-Nano\models\frontend\DICTIONARY-COPYING.txt'/>
+                                        </Component>
+                                    </Directory>
+                                </Directory>
+                            </Directory>
+                        </Directory>
                         <!-- SixBraille のライセンス文言（フォント本体は FontsFolder に別途配置） -->
                         <Component Id='SixBrailleLicense' Guid='6A8C2E4F-0D1B-4A3C-8E5F-2B4D6C8A0E31'>
                             <File Id='SixBrailleLicenseTxt'
@@ -232,9 +335,16 @@
                                   Source='$(var.StageDir)\data\basic_data_7_compact.mbm'/>
                             <File Id='model7' Name='basic_data_7.mbm' DiskId='1'
                                   Source='$(var.StageDir)\data\basic_data_7.mbm'/>
+                            <!-- 0.14.0 まで入れていたもの -->
+                            <RemoveFile Id='RemoveModel5' Name='basic_data_5.mbm' On='install'/>
                             <!-- 単一漢字辞書は .mbm に同梱されるため配布しない
                                  （single-dict オプションの明示指定で上書きは可能）。 -->
                             <!-- 人名辞書。読み・フラグは .mbm に同梱済みのため配布しない。 -->
+                        </Component>
+                        <!-- 音声「Momo Koyori」のアクセントのモデル -->
+                        <Component Id='AccentModel' Guid='D6205F9B-84E1-4C7D-A3B0-59C8E17F4A62'>
+                            <File Id='accentModel' Name='accent.mba' DiskId='1'
+                                  Source='$(var.StageDir)\data\accent.mba' KeyPath='yes'/>
                         </Component>
                         <!-- MOMO_DATASET_DIR 環境変数 -->
                         <Component Id='DatasetEnv'
@@ -278,54 +388,87 @@
             </Directory>
         </Directory>
 
+        <!-- 更新のときは、Id が同じ機能の選択が引き継がれる。Id は変えないこと。 -->
         <Feature
             Id='Application'
-            Title='Momo 点字変換'
-            Description='点字変換エンジン (CLI + GUI) とモデルデータをインストールします。'
+            Title='Momo'
+            Description='読みを推論するモデルです。点訳ツールと音声の両方が使うので、必ずインストールします。'
             Level='1'
             ConfigurableDirectory='APPLICATIONFOLDER'
             AllowAdvertise='no'
             Display='expand'
             Absent='disallow'>
 
-            <ComponentRef Id='MomoCli'/>
-            <ComponentRef Id='MomoGui'/>
-            <ComponentRef Id='MomoEditor'/>
             <ComponentRef Id='DataFiles'/>
             <ComponentRef Id='DatasetEnv'/>
-            <ComponentRef Id='ApplicationShortcut'/>
-            <ComponentRef Id='SixBrailleFont'/>
-            <ComponentRef Id='SixBrailleLicense'/>
-            <ComponentRef Id='OnnxRuntimeLicense'/>
+            <ComponentRef Id='MomoLicense'/>
 
             <Feature
-                Id='EnvironmentPath'
-                Title='PATH 環境変数'
-                Description='momo コマンドをどこからでも呼び出せるように PATH に追加します。'
+                Id='Tools'
+                Title='点訳ツール'
+                Description='点字エディタ、点字変換、momo コマンドと、点字のフォントをインストールします。.NET 10 Windows Desktop Runtime (x64) が必要です。'
                 Level='1'
+                AllowAdvertise='no'
+                Display='expand'
                 Absent='allow'>
-                <ComponentRef Id='Path'/>
+
+                <ComponentRef Id='MomoCli'/>
+                <ComponentRef Id='MomoGui'/>
+                <ComponentRef Id='MomoEditor'/>
+                <ComponentRef Id='ApplicationShortcut'/>
+                <ComponentRef Id='SixBrailleFont'/>
+                <ComponentRef Id='SixBrailleLicense'/>
+                <ComponentRef Id='OnnxRuntimeLicense'/>
+
+                <Feature
+                    Id='EnvironmentPath'
+                    Title='PATH 環境変数'
+                    Description='momo コマンドをどこからでも呼び出せるように PATH に追加します。'
+                    Level='1'
+                    AllowAdvertise='no'
+                    Absent='allow'>
+                    <ComponentRef Id='Path'/>
+                </Feature>
+
+                <Feature
+                    Id='FileAssociation'
+                    Title='.mbr ファイルの関連付け'
+                    Description='.mbr（Momo 点字ドキュメント）をダブルクリックや「プログラムから開く」で Momo エディタで開けるようにします。'
+                    Level='1'
+                    AllowAdvertise='no'
+                    Absent='allow'>
+                    <ComponentRef Id='FileAssociationMbr'/>
+                </Feature>
+
+                <?ifdef WithBert ?>
+                <Feature
+                    Id='BertReading'
+                    Title='BERT 読みモード'
+                    Description='momo コマンドの BERT 読みモード (--bert) で使うモデルをインストールします。漢字の読みを文脈から推論します。'
+                    Level='1'
+                    AllowAdvertise='no'
+                    Absent='allow'>
+                    <ComponentRef Id='BertModel'/>
+                </Feature>
+                <?endif ?>
             </Feature>
 
             <Feature
-                Id='FileAssociation'
-                Title='.mbr ファイルの関連付け'
-                Description='.mbr（Momo 点字ドキュメント）をダブルクリックや「プログラムから開く」で Momo エディタで開けるようにします。'
+                Id='Koyori'
+                Title='音声 Momo Koyori'
+                Description='SAPI 5 に対応した64ビットのソフトで使える、日本語の音声です。合成話者 Koyori の声を使っています。利用条件は licenses\MomoKoyori に入ります。'
                 Level='1'
+                AllowAdvertise='no'
                 Absent='allow'>
-                <ComponentRef Id='FileAssociationMbr'/>
+                <ComponentRef Id='MomoKoyoriDll'/>
+                <ComponentRef Id='MomoKoyori'/>
+                <ComponentRef Id='AccentModel'/>
+                <ComponentRef Id='KoyoriNotice'/>
+                <ComponentRef Id='KoyoriApacheLicense'/>
+                <ComponentRef Id='KoyoriNanoLicenses'/>
+                <ComponentRef Id='KoyoriVoiceTerms'/>
+                <ComponentRef Id='KoyoriDictionaryLicense'/>
             </Feature>
-
-            <?ifdef WithBert ?>
-            <Feature
-                Id='BertReading'
-                Title='BERT 読みモード'
-                Description='momo コマンドの BERT 読みモード (--bert) で使うモデルをインストールします。漢字の読みを文脈から推論します。'
-                Level='1'
-                Absent='allow'>
-                <ComponentRef Id='BertModel'/>
-            </Feature>
-            <?endif ?>
 
         </Feature>
 
@@ -334,19 +477,85 @@
         <!-- .NET Windows Desktop Runtime (x64) の検出 -->
         <!-- Depth='0' で Microsoft.WindowsDesktop.App ディレクトリの存在を確認。 -->
         <!-- バージョン不一致は .NET ランタイム自身が適切なエラーを表示するため、ここでは未インストールのみを弾く。 -->
-        <Property Id='DOTNET_DESKTOP_INSTALLED'>
+        <!-- 要るのは点訳ツールだけなので、点訳ツールを新しく入れるときだけ確かめる。画面では
+             DotNetMissingDlg で知らせ、画面を出さないインストールでは DotNetMissing で止める。 -->
+        <Property Id='DOTNET_DESKTOP_INSTALLED' Secure='yes'>
             <DirectorySearch Id='DotNetDesktopSearch'
                              Path='[ProgramFiles64Folder]dotnet\shared\Microsoft.WindowsDesktop.App'
                              Depth='0'/>
         </Property>
-        <Condition Message='.NET 10 Windows Desktop Runtime (x64) がインストールされていません。&#xA;https://dotnet.microsoft.com/ja-jp/download/dotnet/10.0 からダウンロードしてインストールしてください。'>
-            <![CDATA[Installed OR DOTNET_DESKTOP_INSTALLED]]>
-        </Condition>
+        <CustomAction Id='DotNetMissing'
+                      Error='点訳ツールに必要な .NET 10 Windows Desktop Runtime (x64) がインストールされていません。https://dotnet.microsoft.com/ja-jp/download/dotnet/10.0 からダウンロードしてインストールしてください。音声 Momo Koyori だけなら、.NET がなくてもインストールできます。'/>
+        <InstallExecuteSequence>
+            <!-- 更新の最後に、この版が古い版として取り除かれるときは、使用中のファイルを調べない。
+                 調べると、読み上げ中のスクリーンリーダーを終了させるかどうかを尋ねる画面が出る
+                 （2027-01-01 に JAWS で出た）。使用中の DLL は名前を変えて退けられ、次に Windows を
+                 起動したときに消える。新しい版を入れるときと、アンインストールのときは調べる。 -->
+            <InstallValidate>NOT UPGRADINGPRODUCTCODE</InstallValidate>
+            <Custom Action='DotNetMissing' After='MigrateFeatureStates'><![CDATA[NOT DOTNET_DESKTOP_INSTALLED AND &Tools=3 AND NOT (!Tools=3)]]></Custom>
+        </InstallExecuteSequence>
+
+        <!-- 何を入れるか。all / voice / tools / custom -->
+        <Property Id='MOMO_SETUP' Value='all'/>
 
         <UI>
             <UIRef Id='WixUI_FeatureTree'/>
-            <Publish Dialog='WelcomeDlg' Control='Next' Event='NewDialog' Value='CustomizeDlg' Order='99'>1</Publish>
-            <Publish Dialog='CustomizeDlg' Control='Back' Event='NewDialog' Value='WelcomeDlg' Order='99'>1</Publish>
+
+            <!-- 新しく入れるときだけ出す。更新のときは前の選択を引き継ぎ、機能の一覧で確かめてもらう。 -->
+            <Dialog Id='MomoSetupDlg' Width='370' Height='270' Title='[ProductName] セットアップ'>
+                <Control Id='Choice' Type='RadioButtonGroup' X='20' Y='64' Width='330' Height='90' Property='MOMO_SETUP'>
+                    <RadioButtonGroup Property='MOMO_SETUP'>
+                        <RadioButton Value='all' X='0' Y='0' Width='330' Height='18' Text='すべて(&amp;A)'/>
+                        <RadioButton Value='voice' X='0' Y='22' Width='330' Height='18' Text='音声 Momo Koyori だけ(&amp;V)'/>
+                        <RadioButton Value='tools' X='0' Y='44' Width='330' Height='18' Text='点訳ツールだけ(&amp;T)'/>
+                        <RadioButton Value='custom' X='0' Y='66' Width='330' Height='18' Text='機能とインストール先を自分で選ぶ(&amp;U)'/>
+                    </RadioButtonGroup>
+                </Control>
+                <Control Id='Next' Type='PushButton' X='236' Y='243' Width='56' Height='17' Default='yes' Text='!(loc.WixUINext)'>
+                    <Publish Event='AddLocal' Value='ALL' Order='1'>MOMO_SETUP &lt;&gt; "custom"</Publish>
+                    <Publish Event='Remove' Value='Tools' Order='2'>MOMO_SETUP = "voice"</Publish>
+                    <Publish Event='Remove' Value='Koyori' Order='3'>MOMO_SETUP = "tools"</Publish>
+                    <Publish Event='NewDialog' Value='CustomizeDlg' Order='4'>MOMO_SETUP = "custom"</Publish>
+                    <Publish Event='NewDialog' Value='DotNetMissingDlg' Order='5'>(MOMO_SETUP = "all" OR MOMO_SETUP = "tools") AND NOT DOTNET_DESKTOP_INSTALLED</Publish>
+                    <Publish Event='NewDialog' Value='VerifyReadyDlg' Order='6'>MOMO_SETUP = "voice" OR (MOMO_SETUP &lt;&gt; "custom" AND DOTNET_DESKTOP_INSTALLED)</Publish>
+                </Control>
+                <Control Id='Back' Type='PushButton' X='180' Y='243' Width='56' Height='17' Text='!(loc.WixUIBack)'>
+                    <Publish Event='NewDialog' Value='WelcomeDlg'>1</Publish>
+                </Control>
+                <Control Id='Cancel' Type='PushButton' X='304' Y='243' Width='56' Height='17' Cancel='yes' Text='!(loc.WixUICancel)'>
+                    <Publish Event='SpawnDialog' Value='CancelDlg'>1</Publish>
+                </Control>
+                <Control Id='BannerBitmap' Type='Bitmap' X='0' Y='0' Width='370' Height='44' TabSkip='no' Text='!(loc.CustomizeDlgBannerBitmap)'/>
+                <Control Id='BannerLine' Type='Line' X='0' Y='44' Width='370' Height='0'/>
+                <Control Id='BottomLine' Type='Line' X='0' Y='234' Width='370' Height='0'/>
+                <Control Id='Title' Type='Text' X='15' Y='6' Width='300' Height='15' Transparent='yes' NoPrefix='yes' Text='{\WixUI_Font_Title}インストールするもの'/>
+                <Control Id='Description' Type='Text' X='25' Y='23' Width='330' Height='15' Transparent='yes' NoPrefix='yes' Text='インストールするものを選んでください。'/>
+                <Control Id='Note' Type='Text' X='20' Y='162' Width='330' Height='60' NoPrefix='yes' Text='音声 Momo Koyori は、合成話者 Koyori の声を使っています。利用条件は、インストール先の licenses\MomoKoyori に入ります。あとで足したり外したりするときは、このインストーラーをもう一度実行してください。'/>
+            </Dialog>
+
+            <Dialog Id='DotNetMissingDlg' Width='370' Height='270' Title='[ProductName] セットアップ'>
+                <Control Id='Back' Type='PushButton' X='236' Y='243' Width='56' Height='17' Default='yes' Text='!(loc.WixUIBack)'>
+                    <Publish Event='NewDialog' Value='CustomizeDlg' Order='1'>Installed OR WIX_UPGRADE_DETECTED OR MOMO_SETUP = "custom"</Publish>
+                    <Publish Event='NewDialog' Value='MomoSetupDlg' Order='2'>NOT (Installed OR WIX_UPGRADE_DETECTED OR MOMO_SETUP = "custom")</Publish>
+                </Control>
+                <Control Id='Cancel' Type='PushButton' X='304' Y='243' Width='56' Height='17' Cancel='yes' Text='!(loc.WixUICancel)'>
+                    <Publish Event='SpawnDialog' Value='CancelDlg'>1</Publish>
+                </Control>
+                <Control Id='BannerBitmap' Type='Bitmap' X='0' Y='0' Width='370' Height='44' TabSkip='no' Text='!(loc.CustomizeDlgBannerBitmap)'/>
+                <Control Id='BannerLine' Type='Line' X='0' Y='44' Width='370' Height='0'/>
+                <Control Id='BottomLine' Type='Line' X='0' Y='234' Width='370' Height='0'/>
+                <Control Id='Title' Type='Text' X='15' Y='6' Width='300' Height='15' Transparent='yes' NoPrefix='yes' Text='{\WixUI_Font_Title}.NET 10 が必要です'/>
+                <Control Id='Description' Type='Text' X='25' Y='23' Width='330' Height='15' Transparent='yes' NoPrefix='yes' Text='点訳ツールに必要なものが見つかりません。'/>
+                <Control Id='Note' Type='Text' X='20' Y='64' Width='330' Height='100' NoPrefix='yes' Text='点訳ツールには .NET 10 Windows Desktop Runtime (x64) が必要です。https://dotnet.microsoft.com/ja-jp/download/dotnet/10.0 からダウンロードしてインストールし、このインストーラーをもう一度実行してください。音声 Momo Koyori だけなら、.NET がなくてもインストールできます。「戻る」で選び直してください。'/>
+            </Dialog>
+
+            <!-- 使用許諾の画面 (LicenseAgreementDlg) は出さない。 -->
+            <Publish Dialog='WelcomeDlg' Control='Next' Event='NewDialog' Value='MomoSetupDlg' Order='98'>NOT Installed AND NOT WIX_UPGRADE_DETECTED</Publish>
+            <Publish Dialog='WelcomeDlg' Control='Next' Event='NewDialog' Value='CustomizeDlg' Order='99'>NOT Installed AND WIX_UPGRADE_DETECTED</Publish>
+            <Publish Dialog='CustomizeDlg' Control='Back' Event='NewDialog' Value='MomoSetupDlg' Order='98'>NOT Installed AND NOT WIX_UPGRADE_DETECTED</Publish>
+            <Publish Dialog='CustomizeDlg' Control='Back' Event='NewDialog' Value='WelcomeDlg' Order='99'>NOT Installed AND WIX_UPGRADE_DETECTED</Publish>
+            <Publish Dialog='CustomizeDlg' Control='Next' Event='NewDialog' Value='DotNetMissingDlg' Order='99'><![CDATA[NOT DOTNET_DESKTOP_INSTALLED AND &Tools=3 AND NOT (!Tools=3)]]></Publish>
+            <Publish Dialog='VerifyReadyDlg' Control='Back' Event='NewDialog' Value='MomoSetupDlg' Order='99'>NOT Installed AND NOT WIX_UPGRADE_DETECTED AND MOMO_SETUP &lt;&gt; "custom"</Publish>
         </UI>
 
     </Product>

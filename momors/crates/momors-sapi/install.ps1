@@ -45,7 +45,10 @@ function Move-OldDll {
 }
 
 if ($Uninstall) {
-    if (Test-Path $dll) { Invoke-Regsvr32 '/s', '/u' }
+    # MOMO のインストーラで入れた音声が登録されていれば、そちらは残す。
+    $server = 'HKLM:\SOFTWARE\Classes\CLSID\{7C5A3B1E-92D4-4F0B-A6C8-3E1D5F7B9A24}\InprocServer32'
+    $registered = (Get-ItemProperty $server -ErrorAction SilentlyContinue).'(default)'
+    if ((Test-Path $dll) -and $registered -eq $dll) { Invoke-Regsvr32 '/s', '/u' }
     Move-OldDll
     Remove-Item (Join-Path $dest 'licenses') -Recurse -Force -ErrorAction SilentlyContinue
     # 使用中の DLL が残っていれば、フォルダーも残る。

@@ -36,7 +36,7 @@ Koyori-TTS Nano のコード・音響モデル・読みとアクセントのモ�
 - Koyori-TTS Nano の `LICENSE`・`NOTICE`・`LICENSING.md`・`THIRD_PARTY_NOTICES.md`
 - Koyori Model License 2.0（`LICENSE-model.md`）と Koyori Voice Terms 1.0（`speakers/koyori/NOTICE.md`）
 - `models/frontend/DICTIONARY-COPYING.txt` と `speakers/koyori/tatoeba.tsv`（学習資料の権利表示）
-- 組み込まれている Rust のライブラリの権利表示
+- 組み込まれている Rust のライブラリの権利表示（`momors/tools/gen_rust_notices.py` で作る）
 
 声は合成話者 Koyori のものです。使う人に、話者と Koyori Voice Terms を示してください。生成した音声を、
 第三者が再利用するための素材（学習用のデータセットを含む）として配ることはできません。

@@ -2,7 +2,8 @@
 //!
 //! `regsvr32 momors_sapi.dll` で登録する（管理者権限が要る）。自分のユーザーだけに登録するときは
 //! `regsvr32 /n /i:user momors_sapi.dll`。モデルは環境変数 `MOMO_DATASET_DIR` の
-//! フォルダー、無ければインストール済みの MOMO のものを使う。
+//! フォルダー、無ければこの DLL から見た `..\data`、次にインストール済みの MOMO のものを使う。
+//! MOMO のインストーラは DLL を呼ばず、同じ値を自分で書く（`momo-installer/main.wxs`）。
 //!
 //! スクリーンリーダーの中で動くので、失敗してもプロセスを巻き込まないこと。
 #![cfg(all(windows, feature = "koyori"))]

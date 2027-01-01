@@ -116,7 +116,7 @@ jobs:
           path: dataset/accent.mba
 
   windows:
-    needs: [train]
+    needs: [train, accent]
     runs-on: windows-latest
     env:
       # Windows ランナーの既定コンソールコードページでは momo-train の絵文字入り
@@ -135,6 +135,13 @@ jobs:
         uses: actions/download-artifact@v8
         with:
           name: trained-model
+          path: dataset
+
+      # インストーラに入れる音声「Momo Koyori」で使う。
+      - name: Download accent model
+        uses: actions/download-artifact@v8
+        with:
+          name: accent-model
           path: dataset
 
       - name: Set up Rust

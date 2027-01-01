@@ -9,6 +9,7 @@ use windows::Win32::Foundation::E_FAIL;
 use windows_core::{Error, Result};
 
 use crate::engine::lock;
+use crate::register::module_path;
 
 /// 使うモデル（medium）。
 pub const DEFAULT: &str = "basic_data_7_compact.mbm";
@@ -17,9 +18,13 @@ pub const ACCENT: &str = "accent.mba";
 
 /// モデル `name` の候補を、優先する順に返す。`name` が絶対パスなら、そのファイルだけ。
 ///
-/// `momo` コマンドと同じく環境変数 `MOMO_DATASET_DIR` を先に見て、次にインストール済みの MOMO を見る。
+/// `momo` コマンドと同じく環境変数 `MOMO_DATASET_DIR` を先に見る。次に、インストーラで入れたときの場所
+/// （この DLL から見た `..\data`）、最後にインストール済みの MOMO を見る。
 pub fn candidates(name: &str) -> Vec<PathBuf> {
     let dataset = std::env::var_os("MOMO_DATASET_DIR").map(PathBuf::from);
+    let beside = module_path()
+        .ok()
+        .and_then(|dll| Some(dll.parent()?.parent()?.join("data")));
     let program_files = ["ProgramW6432", "ProgramFiles"]
         .into_iter()
         .filter_map(std::env::var_os)
@@ -30,7 +35,11 @@ pub fn candidates(name: &str) -> Vec<PathBuf> {
         .filter_map(|dir| dir.parent().map(|root| root.join("data")));
     in_dirs(
         name,
-        dataset.into_iter().chain(program_files).chain(on_path),
+        dataset
+            .into_iter()
+            .chain(beside)
+            .chain(program_files)
+            .chain(on_path),
     )
 }
 

@@ -208,7 +208,10 @@ tasks:
     platforms: [windows]
     deps: [speech:fetch]
     cmds:
-      - cargo build --release -p momors-sapi --features koyori
+      # VC++ 再頒布可能パッケージが無い PC でも声が出るように、C のランタイムを DLL に含める。
+      - >-
+        cargo build --release -p momors-sapi --features koyori
+        --config 'target.x86_64-pc-windows-msvc.rustflags=["-Ctarget-feature=+crt-static"]'
 
   sapi:install:
     # 登録に管理者権限が要るので、確認の画面（UAC）が出る。
@@ -541,18 +544,25 @@ tasks:
       - dotnet publish -c Release
 
   dist:stage:
-    desc: Stage artifacts for installer (rust + gui must be built first)
+    desc: Stage artifacts for installer (rust, sapi:build, gui and editor must be built first)
     vars:
       STAGE: "{{.ROOT_DIR}}/momo-installer/stage"
       RUST_BIN: "{{.ROOT_DIR}}/momors/target/release"
       GUI_BIN: "{{.ROOT_DIR}}/momo-gui/bin/Release/net10.0-windows/publish"
       EDITOR_BIN: "{{.ROOT_DIR}}/momo-editor/bin/Release/net10.0-windows/publish"
       DATA: "{{.ROOT_DIR}}/dataset"
+      SPEECH: "{{.ROOT_DIR}}/momors/crates/momors-speech"
+      KOYORI: "{{.ROOT_DIR}}/momors/crates/momors-speech/vendor/koyori-nano"
+      KOYORI_LICENSES: "{{.ROOT_DIR}}/momo-installer/stage/licenses/MomoKoyori"
+    preconditions:
+      - sh: '[ -f "{{.DATA}}/accent.mba" ]'
+        msg: "{{.DATA}}/accent.mba がありません（task accent:train で作ってください）"
     cmds:
       - rm -rf "{{.STAGE}}"
       - mkdir -p "{{.STAGE}}/bin" "{{.STAGE}}/data" "{{.STAGE}}/fonts" "{{.STAGE}}/licenses"
       - cp "{{.RUST_BIN}}/momo.exe"                        "{{.STAGE}}/bin/"
       - cp "{{.RUST_BIN}}/momors_ffi.dll"                 "{{.STAGE}}/bin/"
+      - cp "{{.RUST_BIN}}/momors_sapi.dll"                "{{.STAGE}}/bin/"
       - cp "{{.GUI_BIN}}"/*.* "{{.STAGE}}/bin/"
       - cp "{{.EDITOR_BIN}}"/*.* "{{.STAGE}}/bin/"
       # 辞書類（single_character_dic.tsv / person_name_dic.tsv）は
@@ -560,12 +570,23 @@ tasks:
       - cp "{{.DATA}}/basic_data_4.mbm"               "{{.STAGE}}/data/"
       - cp "{{.DATA}}/basic_data_7_compact.mbm"       "{{.STAGE}}/data/"
       - cp "{{.DATA}}/basic_data_7.mbm"               "{{.STAGE}}/data/"
+      - cp "{{.DATA}}/accent.mba"                     "{{.STAGE}}/data/"
+      - cp "{{.ROOT_DIR}}/LICENSE" "{{.STAGE}}/licenses/momo-LICENSE.txt"
+      - >-
+        cd momors && uv run --no-project tools/gen_rust_notices.py "{{.STAGE}}/licenses/rust-libraries.txt"
+        -p momors-cli -p momors-ffi -p momors-sapi --features momors-sapi/koyori
       # エディタの点字セル表示用フォント（システムインストール）
       - cp "{{.ROOT_DIR}}/momo-installer/fonts/sixbraille.ttc" "{{.STAGE}}/fonts/"
       - cp "{{.ROOT_DIR}}/momo-installer/fonts/LICENSE-SixBraille.txt" "{{.STAGE}}/licenses/SixBraille-LICENSE.txt"
       # momo.exe と momors_ffi.dll に静的に組み込んだ ONNX Runtime（feature bert）のライセンス文言
       - cp "{{.ROOT_DIR}}/momors/crates/momors-bert/licenses/onnxruntime-LICENSE.txt" "{{.STAGE}}/licenses/"
       - cp "{{.ROOT_DIR}}/momors/crates/momors-bert/licenses/onnxruntime-ThirdPartyNotices.txt" "{{.STAGE}}/licenses/"
+      # 音声「Momo Koyori」に添えるもの（momors-speech の NOTICE.md）。元の並びのまま写す。
+      - mkdir -p "{{.KOYORI_LICENSES}}/licenses" "{{.KOYORI_LICENSES}}/Koyori-TTS-Nano/speakers/koyori" "{{.KOYORI_LICENSES}}/Koyori-TTS-Nano/models/frontend"
+      - cp "{{.SPEECH}}/NOTICE.md" "{{.KOYORI_LICENSES}}/"
+      - cp "{{.SPEECH}}/licenses/Apache-2.0.txt" "{{.KOYORI_LICENSES}}/licenses/"
+      - for: [LICENSE, NOTICE, LICENSE-model.md, LICENSING.md, THIRD_PARTY_NOTICES.md, speakers/koyori/NOTICE.md, speakers/koyori/tatoeba.tsv, models/frontend/DICTIONARY-COPYING.txt]
+        cmd: cp "{{.KOYORI}}/{{.ITEM}}" "{{.KOYORI_LICENSES}}/Koyori-TTS-Nano/{{.ITEM}}"
 
   dist:stage:bert:
     desc: Stage the BERT model (dataset/momo-bert/) for the BERT edition installer (after dist:stage)
@@ -592,6 +613,7 @@ tasks:
     deps:
       - rust
     cmds:
+      - task: sapi:build
       - task: gui
       - task: editor
       - task: dist:stage
@@ -602,6 +624,7 @@ tasks:
     deps:
       - rust
     cmds:
+      - task: sapi:build
       - task: gui
       - task: editor
       - task: dist:stage
@@ -625,11 +648,13 @@ tasks:
       - mkdir -p "{{.OUT}}"
       - candle -arch x64 "-dVersion={{.VERSION}}" "-dStageDir={{.STAGE}}" {{if .BERT}}-dWithBert=yes{{end}} -out "{{.OBJ}}" "{{.WXS}}"
       # ICE69: FileAssociationMbr が [#MomoEditorExe] を参照する。ICE69 はフィーチャ間の
-      # [#File] 参照を一律に弾くが、FileAssociation は Application の子フィーチャなので
+      # [#File] 参照を一律に弾くが、FileAssociation は Tools の子フィーチャなので
       # MomoEditor.exe は必ず同時にインストールされる。誤検知のため抑止する。
       # ICE61: 同じバージョンも置き換える（AllowSameVersionUpgrades）と出る警告。
       # 同じバージョンの通常版と BERT 版を入れ替えるための意図した設定なので抑止する。
-      - light -ext WixUIExtension -sice:ICE69 -sice:ICE61 -loc "C:/Program Files (x86)/WiX Toolset v3.14/SDK/wixui/WixUI_ja-jp.wxl" -out "{{.OUT}}/Momo-{{.VERSION}}-x64{{.SUFFIX}}.msi" "{{.OBJ}}"
+      # ICE40: REINSTALLMODE を決めていると出る警告。理由は main.wxs にある。
+      # ICE84: InstallValidate に条件を付けていると出る警告。理由は main.wxs にある。
+      - light -ext WixUIExtension -sice:ICE69 -sice:ICE61 -sice:ICE40 -sice:ICE84 -loc "C:/Program Files (x86)/WiX Toolset v3.14/SDK/wixui/WixUI_ja-jp.wxl" -out "{{.OUT}}/Momo-{{.VERSION}}-x64{{.SUFFIX}}.msi" "{{.OBJ}}"
 
   dist:pyo3:
     desc: Build Python wheel and copy to dist/

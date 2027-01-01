@@ -89,7 +89,7 @@ pub(crate) fn lookup(c: char) -> Option<(Role, Treatment)> {
 /// だけでは見分けられないため、直前の文字で判定する。該当すれば Aside
 /// 扱いにせず本文に残す（引用系と同じくトークン化して実文字のまま推論する）。
 ///
-/// momo-train/src/momo_train/bracket.py の `lacks_host` と同じ規則に保つこと。
+/// trainer/momo-train/src/momo_train/bracket.py の `lacks_host` と同じ規則に保つこと。
 ///
 /// [`Aside`]: Treatment::Aside
 pub(crate) fn lacks_host(prev: Option<char>) -> bool {
@@ -130,7 +130,7 @@ pub(crate) fn is_pair(open: char, close: char) -> bool {
 /// 側には対応する実文字が無い（Aside の中身は独立した副文として本文から
 /// 完全に抜かれる）。
 ///
-/// momo-train/src/momo_train/bracket.py と同じコードポイントを使うこと。
+/// trainer/momo-train/src/momo_train/bracket.py と同じコードポイントを使うこと。
 /// ずれるとモデルの語彙（char_s等の特徴量キー）がPython/Rustで食い違う。
 pub(crate) const INLINE_OPEN_TOKEN: char = '\u{E000}';
 pub(crate) const INLINE_CLOSE_TOKEN: char = '\u{E001}';
@@ -200,7 +200,7 @@ mod tests {
 
     #[test]
     fn identity_tokens_match_python_bracket_py() {
-        // momo-train/src/momo_train/bracket.py の INLINE_OPEN_TOKEN/INLINE_CLOSE_TOKEN/
+        // trainer/momo-train/src/momo_train/bracket.py の INLINE_OPEN_TOKEN/INLINE_CLOSE_TOKEN/
         // ASIDE_TOKEN と同じコードポイントであること（ずれるとモデルの語彙が
         // Python/Rustで食い違う）。
         assert_eq!(INLINE_OPEN_TOKEN as u32, 0xE000);

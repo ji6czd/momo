@@ -5,7 +5,7 @@
 
 `tools/llm_reading` には依存しない（エンコーダ本体の [src/momo_bert_train/encoder_core.py](src/momo_bert_train/encoder_core.py) は
 そこから引き取ったもの）。必要なのは `momo-train`（データの展開）と `momors-py`（dev に w7 を添えるときだけ）。
-`momors-py` は `uv sync` のときに `../momors/crates/momors-pyo3` から作るので、Rust のツールチェインが要る。
+`momors-py` は `uv sync` のときに `../../momors/crates/momors-pyo3` から作るので、Rust のツールチェインが要る。
 
 ## データ
 
@@ -81,7 +81,7 @@ step9_finetune は、2 分ごと（`--checkpoint-minutes`）と各エポック�
 ## momo 本体の BERT 読みモード（Rust）
 
 微調整モデルを ONNX に書き出し、momo 本体（`momors/crates/momors-bert`）で 1 行ずつ推論する。
-計画と結果は [docs/bert-plan.md](../docs/bert-plan.md)。
+計画と結果は [docs/bert-plan.md](../../docs/bert-plan.md)。
 
 ```bash
 uv run export_onnx                       # work/finetuned/train → work/onnx/train（dev で PyTorch と突き合わせる）
@@ -99,16 +99,16 @@ momo 本体（`momo` / `momo-inspect` / momors_py）は既定で BERT 読みモ�
 下の `momo-bert/`。配布用の zip をそこで展開すればよい（`dataset/momo-bert/` は git の管理外）。
 
 ```bash
-cd ../momors
+cd ../../momors
 cargo build --release -p momors-cli
 target/release/momo --bert --bert-threads 6 < input.txt          # .mbm と同じ既定のディレクトリの momo-bert/ を読む
-target/release/momo --bert-dir ../momo-bert-train/work/onnx/full < input.txt   # 場所を指定する
+target/release/momo --bert-dir ../trainer/momo-bert-train/work/onnx/full < input.txt   # 場所を指定する
 target/release/momo-inspect trace --bert   # 根拠 BERT が出る
-MOMO_BERT_DIR=../momo-bert-train/work/onnx/train cargo test -p momors-bert --release   # 参照 logit と突き合わせる
+MOMO_BERT_DIR=../trainer/momo-bert-train/work/onnx/train cargo test -p momors-bert --release   # 参照 logit と突き合わせる
 ```
 
 Rust の推論経路で w7 と比べるには、feature `bert` 付き（既定）の momors_py が要る。
-`pyproject.toml` は `../momors/crates/momors-pyo3` を直接指していて、`uv sync` のときに wheel を作る
+`pyproject.toml` は `../../momors/crates/momors-pyo3` を直接指していて、`uv sync` のときに wheel を作る
 （初回は Rust のビルドが走る）。Rust のソースを変えたら、次の `uv sync`／`uv run` で作り直される。
 作り直しの判断に使うファイルは、momors-pyo3 の pyproject.toml の `tool.uv.cache-keys`。
 

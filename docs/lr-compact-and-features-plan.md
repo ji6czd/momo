@@ -49,12 +49,12 @@
 ## Phase 1：語彙足切り・L1 正則化によるモデル軽量化（フォーマット互換）
 
 ### 設計上の制約（`cat ⊆ 読み語彙` の維持）
-`momo-train/src/momo_train/exporter.py` の統合語彙テーブル（version `0x07` 以降）と `momors-core/src/boundary.rs` は、**「GBDT 境界モデルのカテゴリカルキーが読みモデルの語彙の部分集合である」**ことを前提としている。
+`trainer/momo-train/src/momo_train/exporter.py` の統合語彙テーブル（version `0x07` 以降）と `momors-core/src/boundary.rs` は、**「GBDT 境界モデルのカテゴリカルキーが読みモデルの語彙の部分集合である」**ことを前提としている。
 
 したがって、n-gram の頻度足切りは**`DictVectorizer` および `fit_categorical` に渡す前の `X_dicts` 段階で一括フィルタリング**する。これにより両モデルが同一の語彙空間を参照し、低頻度 n-gram は学習・推論とも一貫して「未登録（GBDT では欠損 `NaN`）」として扱われるため、`.mbm` フォーマット変更なしでそのまま動作する。
 
 ### 1.1 n-gram 頻度足切り（`--ngram-min-df`）
-- **対象ファイル**: `momo-train/src/momo_train/trainer.py`、`momo-train/src/momo_train/cli.py`
+- **対象ファイル**: `trainer/momo-train/src/momo_train/trainer.py`、`trainer/momo-train/src/momo_train/cli.py`
 - **足切り対象キー**:
   - **対象外（必ず残す）**: `bias`、`char_s=`、`char_p*=`、`char_n*=`、`type_*=`、`read_p*=`、`kanji_*`、`jnum_*`、`name_*`。低頻度漢字の単一文字重みを落とさないため。
   - **対象（頻度で絞る）**: bigram 6 種（`bi_p1_s=`, `bi_p2_p1=`, `bi_p3_p2=`, `bi_s_n1=`, `bi_n1_n2=`, `bi_n2_n3=`）と trigram 5 種（`tri_p3_p2_p1=`, `tri_p2_p1_s=`, `tri_p1_s_n1=`, `tri_s_n1_n2=`, `tri_n1_n2_n3=`）。
@@ -63,7 +63,7 @@
   - `N > 1` の場合、`X_dicts` 全体の対象キー出現数を集計し、`count < N` のキーを各サンプル辞書から削除してから `DictVectorizer` と `fit_categorical` へ渡す。
 
 ### 1.2 L1 正則化・枝刈り調整（`--read-penalty`, `--read-c`, `--prune-threshold`）
-- **対象ファイル**: `momo-train/src/momo_train/trainer.py`（`_fit_ovr_batch`, `train`）、`momo-train/src/momo_train/cli.py`
+- **対象ファイル**: `trainer/momo-train/src/momo_train/trainer.py`（`_fit_ovr_batch`, `train`）、`trainer/momo-train/src/momo_train/cli.py`
 - **追加オプション**:
   - `--read-penalty {l2,l1}`（既定 `l2`）
   - `--read-c FLOAT`（省略時は既存の `window` 別デフォルト：`w4=0.1`, `w5/w7=1.0`）
@@ -79,7 +79,7 @@
   - **重要確認**: 圧縮した `w5` が ESP32-P4 のモデルパーティション（12.0MB フラッシュ / 32MB PSRAM）に収まり、かつ `w4` より高精度になるかを判定する。
 
 ### 1.4 テスト
-- `momo-train/tests/test_trainer.py` に、`ngram_min_df=2` および `read_penalty="l1"` で `train()` → `export()` → `.mbm` 生成まで正常完了することを確認する単体テストを追加する。
+- `trainer/momo-train/tests/test_trainer.py` に、`ngram_min_df=2` および `read_penalty="l1"` で `train()` → `export()` → `.mbm` 生成まで正常完了することを確認する単体テストを追加する。
 
 ---
 
@@ -106,7 +106,7 @@
 > **GBDT カラム数の確認**: `boundary.rs` の `MAX_BOUNDARY_CAT_COLUMNS` は `64`、現行 `w7` は 38 列。上記 3 列を加えても 41 列であり上限内に収まる。
 
 ### 2.2 Step 2A：Python 先行アブレーション（`.mbm` フォーマット変更前）
-1. `momo-train/src/momo_train/features.py` に実験フラグ（例: `use_kanji_pos_last`, `use_char_type_cross`）を設け、Python 側のみで以下を比較する：
+1. `trainer/momo-train/src/momo_train/features.py` に実験フラグ（例: `use_kanji_pos_last`, `use_char_type_cross`）を設け、Python 側のみで以下を比較する：
    - ベースライン（Phase 1 適用済み）
    - `+ kanji_pos_last` のみ
    - `+ char_s_type_n1 / p1`（漢字限定 vs 全文字種）
@@ -117,9 +117,9 @@
 Step 2A で採用が決まった特徴量について、以下を一貫して更新する（以下は ①② とも採用した場合の作業一覧）：
 
 1. **`momo-train` 特徴生成**:
-   - `momo-train/src/momo_train/features.py`: `F_KANJI_POS_LAST`, `F_CHAR_S_TYPE_P1`, `F_CHAR_S_TYPE_N1` を追加し、`compute_source_features()` で標準出力。
+   - `trainer/momo-train/src/momo_train/features.py`: `F_KANJI_POS_LAST`, `F_CHAR_S_TYPE_P1`, `F_CHAR_S_TYPE_N1` を追加し、`compute_source_features()` で標準出力。
 2. **`momo-train` エクスポータ**:
-   - `momo-train/src/momo_train/exporter.py`:
+   - `trainer/momo-train/src/momo_train/exporter.py`:
      - `VERSION = 0x0C`（`0x0B` → `0x0C`）
      - `FT` に `KANJI_POS_LAST = 0x02`、`CHAR_S_TYPE_P1 = 0xA7`、`CHAR_S_TYPE_N1 = 0xA8` を追加。
      - `parse_feature_key()` へパース処理を追加。
@@ -130,7 +130,7 @@ Step 2A で採用が決まった特徴量について、以下を一貫して更
    - `momors/crates/momors-core/src/loader.rs`: `VERSION = 12`（`0x0C`）へ更新（`float_loader.rs` は `loader::VERSION` を共有）。※旧 `0x0B` との並行検証期間が必要なら一時的に `11..=12` を許容し、定着後に `12` 固定へ戻す。
    - `momors/testdata/gen_fixture_mbm.py`、`gen_fixture_mbmf.py`、`gen_fixture_mbm_gbdt.py` を更新し、フィクスチャ `.mbm` / `.mbmf` を再生成。
 5. **単体テスト・整合テスト**:
-   - Python: `momo-train/tests/test_features.py`、`test_exporter.py` に新特徴量キーの生成・パース・ラウンドトリップテストを追加。
+   - Python: `trainer/momo-train/tests/test_features.py`、`test_exporter.py` に新特徴量キーの生成・パース・ラウンドトリップテストを追加。
    - Rust: `cargo test` で `feature.rs` / `featurize.rs` / `loader.rs` テストを通過させ、代表文で Python 版と Rust 版の `compute_source_features` 出力キー集合が完全一致することを確認。
 
 ---

@@ -9,7 +9,7 @@ dependencies = ["momo-train", "numpy>=2.5.4", "torch>=2.14.1"]
 package = false
 
 [tool.uv.sources]
-momo-train = { path = "../../momo-train", editable = true }
+momo-train = { path = "../momo-train", editable = true }
 torch = { index = "pytorch-cpu" }
 
 # 学習は CPU だけで足りる。PyPI の Linux 版は CUDA 入りで大きいので、CPU 版を使う。

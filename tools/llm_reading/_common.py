@@ -28,7 +28,7 @@ from momo_train.trainer import process_line_to_tsv
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(SCRIPT_DIR, "..", ".."))
 DATASET = os.path.join(ROOT, "dataset")
-MOMO_TRAIN = os.path.join(ROOT, "momo-train")
+MOMO_TRAIN = os.path.join(ROOT, "trainer", "momo-train")
 WORK = os.path.join(SCRIPT_DIR, "work")
 SPLIT_DIR = os.path.join(WORK, "split")
 

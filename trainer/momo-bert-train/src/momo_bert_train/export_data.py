@@ -30,7 +30,7 @@ from typing import Any
 from .common import WORK
 from .gold import GoldSentence, parse_gold, read_raw_lines
 
-ROOT = Path(__file__).resolve().parents[3]  # リポジトリのルート
+ROOT = Path(__file__).resolve().parents[4]  # リポジトリのルート
 RAW_PATH = ROOT / "dataset" / "basic_raw.tsv"
 DATA = WORK / "data"
 MODULUS = 10

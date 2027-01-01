@@ -1,7 +1,7 @@
 version: "3"
 
 vars:
-  DATASET_DIR: "{{.TASKFILE_DIR}}/../dataset"
+  DATASET_DIR: "{{.TASKFILE_DIR}}/../../dataset"
   JOBS: '{{.JOBS | default "8"}}'
 
 tasks:

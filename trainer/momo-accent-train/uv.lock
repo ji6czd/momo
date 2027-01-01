@@ -186,7 +186,7 @@ dependencies = [
 
 [package.metadata]
 requires-dist = [
-    { name = "momo-train", editable = "../../momo-train" },
+    { name = "momo-train", editable = "../momo-train" },
     { name = "numpy", specifier = ">=2.5.4" },
     { name = "torch", specifier = ">=2.14.1", index = "https://download.pytorch.org/whl/cpu" },
 ]
@@ -194,7 +194,7 @@ requires-dist = [
 [[package]]
 name = "momo-train"
 version = "0.15.1"
-source = { editable = "../../momo-train" }
+source = { editable = "../momo-train" }
 dependencies = [
     { name = "joblib" },
     { name = "lightgbm" },

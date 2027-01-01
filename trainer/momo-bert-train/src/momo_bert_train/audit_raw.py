@@ -6,7 +6,7 @@
 正当な読み分け・切れ続けも混じるので、人が判断する。
 
     uv run audit_raw                                   # 注釈どうしの比較だけ
-    uv run audit_raw --w7 ../dataset/basic_data_7.mbm  # w7 のマスあけとの食い違いも出す
+    uv run audit_raw --w7 ../../dataset/basic_data_7.mbm  # w7 のマスあけとの食い違いも出す
     uv run --with sudachipy --with sudachidict-full audit_raw --sudachi   # 品詞の並びでも比べる
 
 出力: work/audit/raw/

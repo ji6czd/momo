@@ -69,7 +69,7 @@ jobs:
 
       - name: Train model
         shell: bash
-        working-directory: momo-train
+        working-directory: trainer/momo-train
         run: |
           jobs=$(nproc)
           echo "Detected $jobs logical processors; training with JOBS=$jobs"

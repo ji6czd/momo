@@ -25,6 +25,7 @@ from pathlib import Path
 # ----------------------------------------------------------------------
 _UTILS_PATH = (
     Path(__file__).resolve().parent.parent.parent
+    / "trainer"
     / "momo-train"
     / "src"
     / "momo_train"

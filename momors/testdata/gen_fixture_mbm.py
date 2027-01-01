@@ -5,7 +5,7 @@ gen_fixture_mbm.py
 loader のテスト用 `.mbm` ファイルを生成する。
 
 scikit-learn は使わず、ハードコードされた小さなモデルを `.mbm` バイナリで
-書き出す。バイナリフォーマットは `momo-train/src/momo_train/exporter.py` と同じ。
+書き出す。バイナリフォーマットは `trainer/momo-train/src/momo_train/exporter.py` と同じ。
 
 生成されるモデル:
   - 3 クラス: ["カ", "キ", "ク"]

@@ -12,6 +12,8 @@ MatMulInteger だけを差し替え、2 つずつの積の和を int16 に飽和
 A の零点の補正は MLAS と同じく別に（飽和なしで）引く。onnx.reference で計算するので遅い。
 2026-11-29、web-api（Cloud Run）で BERT を選ぶと読みもマスあけも
 崩れる件をこれで突き止めた（export_onnx の reduce_range で直した）。
+2027-01-01 からの export_onnx は MatMulNBits を使うので、ここで調べられるのはそれより前の
+int8 版（MatMulInteger）だけ。
 """
 
 import json

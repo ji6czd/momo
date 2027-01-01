@@ -9,15 +9,12 @@
 出力 logits [B, T, ラベル数]（float32）。候補への絞り込みと softmax はグラフの外（Rust 側）で行う。
 境界も学習したモデル（step9_finetune --boundary）は、出力 boundary_logits [B, T]（float32。その文字の
 後ろでマスをあける logit）も持つ。Rust はこの出力があればマスあけも BERT で決める。
-int8 版は onnxruntime の動的量子化（重みだけ int8、活性は実行時に量子化）。重みは 7 ビット相当
-（reduce_range）にする。8 ビットのままだと VNNI の無い x86-64 で積和が飽和して結果が崩れる
-（export_int8 の注を参照）。出力層と、最後の 2 層の
-FFN 出力（base では 3072→768、large では 4096→1024）は float32 のまま残す。全部を int8 にすると dev が 97.78% → 97.43% に落ちるが、
-これらを残すと 97.77% に戻る（GELU の後の外れ値に弱いのは後ろの層。前の層を残しても戻らない）。
+int8 版は、重みを 32 個ずつの組に分け、組ごとに 8 ビットにする（MatMulNBits）。活性は実行時に、
+int8 で量子化する。float32 版とほぼ同じ結果になる（export_int8 の注を参照）。
 
 出力: work/onnx/<名前>/
   reading_bert.onnx        float32
-  reading_bert.int8.onnx   int8 動的量子化
+  reading_bert.int8.onnx   int8 量子化（重みは組ごとに 8 ビット）
   labels.json              読みのラベル表（継続は ""）
   cands.json               文字 → 読み候補（ラベル番号）
   vocab.txt                文字の語彙（1行1トークン）
@@ -134,38 +131,37 @@ def export_float(graph: LogitsGraph, path: Path) -> None:
     )
 
 
-def int8_excluded(num_layers: int, boundary: bool) -> list[str]:
-    """int8 にしない MatMul のノード名（出力層と、最後の 2 層の FFN 出力）。"""
-    heads = ["/head/MatMul"] + (["/boundary_head/MatMul"] if boundary else [])
-    return heads + [
-        f"/encoder/encoder/layer.{i}/output/dense/MatMul"
-        for i in range(num_layers - 2, num_layers)
-    ]
+# int8 版の重みの組の大きさ。大きくするとファイルは少し縮むが、速さはほとんど変わらない
+INT8_BLOCK = 32
 
 
-def export_int8(src: Path, dst: Path, num_layers: int, boundary: bool) -> None:
-    from onnxruntime.quantization import QuantType, quantize_dynamic
-    from onnxruntime.quantization.shape_inference import quant_pre_process
+def export_int8(src: Path, dst: Path) -> None:
+    """重みを INT8_BLOCK 個の組ごとに 8 ビットにする（MatMulNBits）。
 
-    pre = dst.with_suffix(".pre.onnx")
-    # BERT の注意マスクの形は記号的な形推論が通らないので、ONNX 標準の形推論と最適化だけ掛ける
-    quant_pre_process(str(src), str(pre), skip_symbolic_shape=True)
-    # reduce_range: 重みを 7 ビット相当（-64〜64）に収める。活性 uint8 × 重み int8 の積和を、VNNI の無い
-    # x86-64（AVX2 / AVX-512 だけの CPU。Cloud Run など）の onnxruntime は VPMADDUBSW で計算し、
-    # 隣り合う 2 つの積の和を int16 に飽和させる。8 ビットの重み（とくに per_channel）では飽和が
-    # 頻繁に起き、読みもマスあけも崩れる（VNNI のある CPU では起きないので、手元の評価では
-    # 見えない）。7 ビットなら 255×64×2 < 32767 で飽和しないので、どの CPU でも同じ結果になる。
-    # 代わりに失うもの（train_joint_frag_unit、学習に使っていない dev の漢字 17854 字、2026-11-29）：
-    # float32 比で 8 ビット −0.045pt（+8 字）、7 ビット −0.090pt（+16 字）。境界の誤りは 66 → 69 → 75。
-    quantize_dynamic(
-        str(pre),
-        str(dst),
-        weight_type=QuantType.QInt8,
-        per_channel=True,
-        reduce_range=True,
-        nodes_to_exclude=int8_excluded(num_layers, boundary),
+    2026-12 までは quantize_dynamic（MatMulInteger）で、重みを列ごとに 7 ビット相当まで落としていた。
+    この方法は活性を行全体で 1 つの幅に量子化するので粗く、英字の後のマスあけがとくに崩れた。
+    MatMulNBits は活性も文字ごと・組ごとに量子化する。full_joint_frag_unit での比較（2027-01-01）：
+
+    - float32 版と食い違う切れ目（CC100 の 500 文）：80 → 3
+    - 英字の後 161 か所のくっつけすぎ：45 → 24（float32 版も 24）
+    - 112MB → 121MB、点訳の時間は約 1.5 倍（i9-13900H）
+
+    VNNI の無い x86-64 でも、飽和で崩れることはない。Haswell（AVX2 だけ）をまねた qemu で、手元の CPU と
+    結果が一致した（onnxruntime 1.31.0）。quantize_dynamic の 8 ビットの重みは、同じ環境で崩れた
+    （int8_saturation の注を参照）。
+    """
+    import onnx
+    from onnxruntime.quantization.matmul_nbits_quantizer import MatMulNBitsQuantizer
+
+    quantizer = MatMulNBitsQuantizer(
+        onnx.load(str(src)),
+        bits=8,
+        block_size=INT8_BLOCK,
+        is_symmetric=True,
+        accuracy_level=4,  # 活性も int8 で計算する
     )
-    pre.unlink()
+    quantizer.process()
+    quantizer.model.save_model_to_file(str(dst), False)
 
 
 def write_zip(out: Path, name: str, with_f32: bool, base_model: str) -> Path:
@@ -297,7 +293,7 @@ def main() -> None:
         f"float32: {f32}（{f32.stat().st_size / 2**20:.0f} MiB、{time.time() - t0:.0f} 秒）"
     )
     t0 = time.time()
-    export_int8(f32, i8, reader.model.encoder.config.num_hidden_layers, boundary)
+    export_int8(f32, i8)
     print(
         f"int8:    {i8}（{i8.stat().st_size / 2**20:.0f} MiB、{time.time() - t0:.0f} 秒）"
     )

@@ -65,11 +65,12 @@ WiX Toolset v3.14、.NET 10 SDK、C++ コンパイラが必要です。モデル
 | 機能（`ADDLOCAL` の名前） | 入るもの |
 | --- | --- |
 | 点訳ツール（`Tools`） | エディタ、点字変換、`momo` コマンド、点字のフォント。.NET 10 Windows Desktop Runtime が必要 |
-| PATH（`EnvironmentPath`）、関連付け（`FileAssociation`） | 点訳ツールと一緒に使う設定 |
-| 音声 Momo Koyori（`Koyori`） | SAPI 5 の音声と、アクセントのモデル |
+| 関連付け（`FileAssociation`） | `.mbr` をエディタで開く設定。点訳ツールと一緒に入れる |
+| 音声 Momo Koyori（`Koyori`） | SAPI 5 の音声、`momo-speech` コマンド、アクセントのモデル |
+| PATH（`EnvironmentPath`） | `momo` と `momo-speech` をどこからでも呼び出せるようにする設定 |
 
 画面を出さずに音声だけを入れるときは、管理者のコマンドプロンプトで
-`msiexec /i Momo-<版>-x64.msi /qn ADDLOCAL=Application,Koyori` を実行します。
+`msiexec /i Momo-<版>-x64.msi /qn ADDLOCAL=Application,Koyori,EnvironmentPath` を実行します。
 
 ## ESP32-P4 ファームウェア（momors-esp32）
 
@@ -148,11 +149,13 @@ task esp:flash ESP_REV=v1
 
 ```bash
 task speech:build   # Koyori-TTS Nano の取得（初回のみ）とビルド
-momors/target/release/momo-speech --model-file dataset/basic_data_7_compact.mbm --speed 2 -o out.wav "今日はいい天気です。"
+MOMO_DATASET_DIR=dataset momors/target/release/momo-speech --speed 2 -o out.wav "今日はいい天気です。"
 ```
 
+- モデルは、環境変数 `MOMO_DATASET_DIR` のフォルダー、インストール先の順に探します。別のものを使うときは、
+  読みのモデルを `--model-file`、アクセントのモデルを `--accent-file` で指定します。
 - `-o` を省略すると、読みと句だけを表示します。
-- `--accent` で、アクセントの決め方を選べます（`nano`・`phrase`・`flat`）。
+- `--accent` で、アクセントの決め方を選べます（`momo`・`nano`・`phrase`・`flat`）。
 - 無音の長さは、場所ごとにミリ秒か `auto`（合成モデルが決める）で指定します。語の間は `--word-pause`、
   読点は `--comma-pause`、文の後は `--sentence-pause` です。ほかの場所は `--help` で確認できます。
 - 語の間を 0 より長くすると、語ごとに句が切れ、アクセントも変わります。
@@ -173,7 +176,6 @@ NVDA など、SAPI 5 に対応した 64 ビットのソフトから「Momo Koyor
 
 アクセントのモデル `accent.mba` も同じ場所から探します。無ければ Koyori-TTS Nano の推定で話します。
 `task accent:train` で作れます（CPU で5分ほど。[説明](trainer/momo-accent-train/README.md)）。リポジトリには入れていません。
-`momo-speech` では `--accent-file` で渡します。
 
 MOMO のインストーラで「音声 Momo Koyori」を選ぶと入ります。この音声で読ませたまま、新しい版に更新できます。
 アンインストールするときは声が止まるので、先に読み上げソフトの音声を別のものに切り替えてください。

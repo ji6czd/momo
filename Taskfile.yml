@@ -187,7 +187,10 @@ tasks:
     dir: momors
     deps: [speech:fetch]
     cmds:
-      - cargo build --release -p momors-speech --features koyori
+      # Windows では、sapi:build と同じ理由で C のランタイムを含める（ほかの OS では効かない）。
+      - >-
+        cargo build --release -p momors-speech --features koyori
+        --config 'target.x86_64-pc-windows-msvc.rustflags=["-Ctarget-feature=+crt-static"]'
 
   accent:draft:
     # 今ある行は書き換えない。Mecari が要るので、手元でだけ動かす（trainer/momo-accent-train/README.md）。
@@ -544,7 +547,7 @@ tasks:
       - dotnet publish -c Release
 
   dist:stage:
-    desc: Stage artifacts for installer (rust, sapi:build, gui and editor must be built first)
+    desc: Stage artifacts for installer (rust, sapi:build, speech:build, gui and editor must be built first)
     vars:
       STAGE: "{{.ROOT_DIR}}/momo-installer/stage"
       RUST_BIN: "{{.ROOT_DIR}}/momors/target/release"
@@ -563,6 +566,7 @@ tasks:
       - cp "{{.RUST_BIN}}/momo.exe"                        "{{.STAGE}}/bin/"
       - cp "{{.RUST_BIN}}/momors_ffi.dll"                 "{{.STAGE}}/bin/"
       - cp "{{.RUST_BIN}}/momors_sapi.dll"                "{{.STAGE}}/bin/"
+      - cp "{{.RUST_BIN}}/momo-speech.exe"                "{{.STAGE}}/bin/"
       - cp "{{.GUI_BIN}}"/*.* "{{.STAGE}}/bin/"
       - cp "{{.EDITOR_BIN}}"/*.* "{{.STAGE}}/bin/"
       # 辞書類（single_character_dic.tsv / person_name_dic.tsv）は
@@ -614,6 +618,7 @@ tasks:
       - rust
     cmds:
       - task: sapi:build
+      - task: speech:build
       - task: gui
       - task: editor
       - task: dist:stage
@@ -625,6 +630,7 @@ tasks:
       - rust
     cmds:
       - task: sapi:build
+      - task: speech:build
       - task: gui
       - task: editor
       - task: dist:stage

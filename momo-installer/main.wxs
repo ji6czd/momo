@@ -201,6 +201,14 @@
                                   Source='$(var.StageDir)\bin\momors_sapi.dll'
                                   KeyPath='yes'/>
                         </Component>
+                        <!-- momo-speech.exe（文を WAV にするコマンド） -->
+                        <Component Id='MomoSpeech' Guid='C2E85F17-3A94-4D0B-9F6E-81B7D5A03C4E'>
+                            <File Id='MomoSpeechExe'
+                                  Name='momo-speech.exe'
+                                  DiskId='1'
+                                  Source='$(var.StageDir)\bin\momo-speech.exe'
+                                  KeyPath='yes'/>
+                        </Component>
                         <!-- 音声の登録。更新のときに消えないよう、DLL とは別のコンポーネントにし、Guid は変えない。
                              値は momors-sapi の src/register.rs と同じにする（テストで比べている）。 -->
                         <Component Id='MomoKoyori' Guid='A1D0B7C4-5E2F-4C39-8B16-7F3E9D24C5A8'>
@@ -421,16 +429,6 @@
                 <ComponentRef Id='OnnxRuntimeLicense'/>
 
                 <Feature
-                    Id='EnvironmentPath'
-                    Title='PATH 環境変数'
-                    Description='momo コマンドをどこからでも呼び出せるように PATH に追加します。'
-                    Level='1'
-                    AllowAdvertise='no'
-                    Absent='allow'>
-                    <ComponentRef Id='Path'/>
-                </Feature>
-
-                <Feature
                     Id='FileAssociation'
                     Title='.mbr ファイルの関連付け'
                     Description='.mbr（Momo 点字ドキュメント）をダブルクリックや「プログラムから開く」で Momo エディタで開けるようにします。'
@@ -456,10 +454,11 @@
             <Feature
                 Id='Koyori'
                 Title='音声 Momo Koyori'
-                Description='SAPI 5 に対応した64ビットのソフトで使える、日本語の音声です。合成話者 Koyori の声を使っています。利用条件は licenses\MomoKoyori に入ります。'
+                Description='SAPI 5 に対応した64ビットのソフトで使える日本語の音声と、文を音声ファイルにする momo-speech コマンドです。合成話者 Koyori の声を使っています。利用条件は licenses\MomoKoyori に入ります。'
                 Level='1'
                 AllowAdvertise='no'
                 Absent='allow'>
+                <ComponentRef Id='MomoSpeech'/>
                 <ComponentRef Id='MomoKoyoriDll'/>
                 <ComponentRef Id='MomoKoyori'/>
                 <ComponentRef Id='AccentModel'/>
@@ -468,6 +467,16 @@
                 <ComponentRef Id='KoyoriNanoLicenses'/>
                 <ComponentRef Id='KoyoriVoiceTerms'/>
                 <ComponentRef Id='KoyoriDictionaryLicense'/>
+            </Feature>
+
+            <Feature
+                Id='EnvironmentPath'
+                Title='PATH 環境変数'
+                Description='momo コマンドと momo-speech コマンドをどこからでも呼び出せるように PATH に追加します。'
+                Level='1'
+                AllowAdvertise='no'
+                Absent='allow'>
+                <ComponentRef Id='Path'/>
             </Feature>
 
         </Feature>

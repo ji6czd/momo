@@ -73,7 +73,7 @@ def main() -> None:
     texts = [text for _, text, _ in data]
     gold = [phrases for *_, phrases in data]
     systems = {
-        "Koyori": lambda: run_speech(texts, args.exe, args.model, args.work / "tmp.wav", []),
+        "Koyori": lambda: run_speech(texts, args.exe, args.model, args.work / "tmp.wav", ["--accent", "nano"]),
         "OpenJTalk": lambda: lib.openjtalk(texts),
         "Mecari": lambda: lib.mecari(texts, args.mecari),
     }

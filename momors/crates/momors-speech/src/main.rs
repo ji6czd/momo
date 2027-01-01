@@ -1,11 +1,17 @@
 //! `momo-speech` — 漢字かな交じり文を読みと句に分ける。feature `koyori` では WAV も作る。
 
 use std::io::{self, BufRead};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use clap::Parser;
 use momors_core::{Predictor, PredictorConfig};
+
+/// 読みのモデル（medium）。
+const MODEL: &str = "basic_data_7_compact.mbm";
+/// アクセントのモデル。
+#[cfg(feature = "koyori")]
+const ACCENT: &str = "accent.mba";
 
 /// 漢字かな交じり文を読み上げる。文を省略すると標準入力から 1 行ずつ読む。
 #[derive(Debug, Parser)]
@@ -14,9 +20,10 @@ struct Cli {
     /// 読み上げる文
     text: Option<String>,
 
-    /// momo のモデルファイル（.mbm）
-    #[arg(long)]
-    model_file: PathBuf,
+    /// momo のモデルファイル（.mbm）。省略すると medium のモデルを、環境変数 MOMO_DATASET_DIR の
+    /// フォルダー、インストール先の順に探す
+    #[arg(long, value_name = "FILE")]
+    model_file: Option<PathBuf>,
 
     #[cfg(feature = "koyori")]
     #[command(flatten)]
@@ -34,8 +41,10 @@ fn main() -> ExitCode {
 }
 
 fn run(cli: &Cli) -> Result<(), String> {
-    let predictor =
-        Predictor::load(PredictorConfig::new(&cli.model_file)).map_err(|e| e.to_string())?;
+    let predictor = load(cli.model_file.as_deref(), MODEL, |path| {
+        Predictor::load(PredictorConfig::new(path)).map_err(|e| e.to_string())
+    })?
+    .ok_or_else(|| format!("{MODEL} が見つかりません。--model-file で指定してください"))?;
     let lines: Vec<String> = match &cli.text {
         Some(text) => vec![text.clone()],
         None => io::stdin()
@@ -65,6 +74,42 @@ fn run(cli: &Cli) -> Result<(), String> {
     Ok(())
 }
 
+/// `given` があればそれを、無ければ `name` を決まった場所から探して読み込む。どこにも無ければ `None`。
+///
+/// 探すときは、形式の違う古いモデルなど、読み込めないものは飛ばして次を試す。
+fn load<T>(
+    given: Option<&Path>,
+    name: &str,
+    read: impl Fn(&Path) -> Result<T, String>,
+) -> Result<Option<T>, String> {
+    let read = |path: &Path| read(path).map_err(|e| format!("{}: {e}", path.display()));
+    if let Some(path) = given {
+        return read(path).map(Some);
+    }
+    let mut failure = None;
+    for path in data_dirs().iter().map(|dir| dir.join(name)) {
+        if path.is_file() {
+            match read(&path) {
+                Ok(model) => return Ok(Some(model)),
+                Err(e) => failure = Some(e),
+            }
+        }
+    }
+    failure.map_or(Ok(None), Err)
+}
+
+/// モデルを探すフォルダー。インストール先では `bin` の隣に `data` がある。
+fn data_dirs() -> Vec<PathBuf> {
+    let env = std::env::var_os("MOMO_DATASET_DIR").map(PathBuf::from);
+    let exe = std::env::current_exe().ok();
+    let bin = exe.as_deref().and_then(Path::parent);
+    let beside = bin.into_iter().flat_map(|bin| {
+        let installed = bin.parent().map(|root| root.join("data"));
+        installed.into_iter().chain([bin.join("data"), bin.into()])
+    });
+    env.into_iter().chain(beside).collect()
+}
+
 #[cfg(feature = "koyori")]
 mod voice {
     use std::ops::ControlFlow;
@@ -91,13 +136,13 @@ mod voice {
         pitch: f32,
 
         /// アクセントの決め方
-        /// （momo: 句の切れ目も momo の推定。--accent-file が要る／nano: 句の切れ目も Koyori-TTS Nano の推定
+        /// （momo: 句の切れ目も momo の推定。アクセントのモデルが要る／nano: 句の切れ目も Koyori-TTS Nano の推定
         /// ／phrase: 句の切れ目は momo のマスあけ／flat: すべて平板）。
-        /// 省略すると、--accent-file があれば momo、無ければ nano
+        /// 省略すると、アクセントのモデルがあれば momo、無ければ nano
         #[arg(long)]
         accent: Option<AccentArg>,
 
-        /// momo のアクセントのモデル（.mba）
+        /// momo のアクセントのモデル（.mba）。省略すると、読みのモデルと同じ場所から accent.mba を探す
         #[arg(long, value_name = "FILE")]
         accent_file: Option<PathBuf>,
 
@@ -165,18 +210,22 @@ mod voice {
 
     impl<'a> Voice<'a> {
         pub fn new(args: &'a Args) -> Result<Self, String> {
-            let accent = args.accent.unwrap_or(match args.accent_file {
-                Some(_) => AccentArg::Momo,
-                None => AccentArg::Nano,
-            });
-            let model = match (accent, &args.accent_file) {
-                (AccentArg::Momo, None) => {
-                    return Err("--accent momo には --accent-file が要ります".into());
+            let model = match args.accent {
+                Some(AccentArg::Nano | AccentArg::Flat) => None,
+                _ => crate::load(args.accent_file.as_deref(), crate::ACCENT, |path| {
+                    Model::load(path).map_err(|e| e.to_string())
+                })?,
+            };
+            let accent = match (args.accent, &model) {
+                (Some(AccentArg::Momo), None) => {
+                    return Err(format!(
+                        "{} が見つかりません。--accent-file で指定してください",
+                        crate::ACCENT
+                    ));
                 }
-                (AccentArg::Momo | AccentArg::Phrase, Some(path)) => {
-                    Some(Model::load(path).map_err(|e| format!("{}: {e}", path.display()))?)
-                }
-                _ => None,
+                (Some(accent), _) => accent,
+                (None, Some(_)) => AccentArg::Momo,
+                (None, None) => AccentArg::Nano,
             };
             Ok(Self {
                 args,

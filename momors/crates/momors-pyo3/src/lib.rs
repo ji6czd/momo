@@ -227,9 +227,8 @@ impl Predictor {
     /// 同梱モデルから予測器を作成する。
     ///
     /// Args:
-    ///     model: 同梱モデルの名前（"small" / "medium" / "large"、`momo --model` と同じ）。
-    ///         デフォルトは "large"。small は w4（組み込み向け・速さ重視）、medium は
-    ///         large の読みの重みを枝刈りした小さい版、large は w7（標準）。
+    ///     model: 同梱モデルの名前（"medium" / "large"、`momo --model` と同じ）。
+    ///         デフォルトは "large"。medium は large の読みの重みを枝刈りした小さい版、large は w7（標準）。
     ///     single_char_dict: 単一文字辞書 TSV のパス（省略可）
     ///     custom_dict: カスタム辞書（フレーズ辞書）TSV のパス（省略可）
     ///     numeric_threshold: 数字ルールベース変換を発動させる自信度の上限
@@ -243,12 +242,17 @@ impl Predictor {
         numeric_threshold: f32,
     ) -> PyResult<Self> {
         let model_file = match model {
-            "small" => "basic_data_4.mbm",
             "medium" => "basic_data_7_compact.mbm",
             "large" => "basic_data_7.mbm",
+            "small" => {
+                return Err(PyValueError::new_err(
+                    "the \"small\" model was removed in 0.16.0; use \"medium\", \
+                     which is smaller and more accurate",
+                ));
+            }
             _ => {
                 return Err(PyValueError::new_err(format!(
-                    "model must be \"small\", \"medium\" or \"large\", got {model:?}"
+                    "model must be \"medium\" or \"large\", got {model:?}"
                 )));
             }
         };

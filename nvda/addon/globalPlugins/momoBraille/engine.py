@@ -5,7 +5,7 @@
 
 from functools import lru_cache
 
-MODELS = ("large", "medium", "small")
+MODELS = ("large", "medium")
 """同梱モデルの名前（`Predictor.from_bundled` と同じ）。"""
 
 ENGLISH_TABLE = "english_ueb_grade1"

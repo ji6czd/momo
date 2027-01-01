@@ -37,7 +37,8 @@ _NVDAJP_TABLE = "ja-jp-comp6.utb"
 CONFIG_SECTION = "momoBraille"
 
 config.conf.spec[CONFIG_SECTION] = {
-    "model": f"option({', '.join(repr(m) for m in MODELS)}, default='large')",
+    # small は 0.15 まであったモデル。設定に残っていても読めるようにし、medium に読み替える。
+    "model": f"option({', '.join(repr(m) for m in (*MODELS, 'small'))}, default='large')",
     "customDict": "string(default='')",
 }
 
@@ -46,7 +47,6 @@ _LIB_DIR = os.path.join(os.path.dirname(__file__), "_lib")
 _MODEL_LABELS = {
     "large": "標準（large）",
     "medium": "中（medium。標準の重みを枝刈りした小さい版）",
-    "small": "小（small。速さ重視）",
 }
 
 _plugin: "GlobalPlugin | None" = None
@@ -117,7 +117,8 @@ def _refreshDisplay() -> None:
 
 def _currentSettings() -> tuple[str, str]:
     conf = config.conf[CONFIG_SECTION]
-    return conf["model"], conf["customDict"].strip()
+    model = "medium" if conf["model"] == "small" else conf["model"]
+    return model, conf["customDict"].strip()
 
 
 class GlobalPlugin(globalPluginHandler.GlobalPlugin):

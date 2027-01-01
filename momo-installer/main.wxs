@@ -337,14 +337,13 @@
                     <Directory Id='Data' Name='data'>
                         <!-- 学習済みモデルと変換テーブル -->
                         <Component Id='DataFiles' Guid='F6FAD1D0-6CFD-49B9-AAFE-84705CF0BFC4'>
-                            <File Id='model4' Name='basic_data_4.mbm' DiskId='1'
-                                  Source='$(var.StageDir)\data\basic_data_4.mbm' KeyPath='yes'/>
                             <File Id='model7compact' Name='basic_data_7_compact.mbm' DiskId='1'
-                                  Source='$(var.StageDir)\data\basic_data_7_compact.mbm'/>
+                                  Source='$(var.StageDir)\data\basic_data_7_compact.mbm' KeyPath='yes'/>
                             <File Id='model7' Name='basic_data_7.mbm' DiskId='1'
                                   Source='$(var.StageDir)\data\basic_data_7.mbm'/>
-                            <!-- 0.14.0 まで入れていたもの -->
+                            <!-- 前の版が入れていたもの（_5 は 0.14.0 まで、_4 は 0.15.1 まで） -->
                             <RemoveFile Id='RemoveModel5' Name='basic_data_5.mbm' On='install'/>
+                            <RemoveFile Id='RemoveModel4' Name='basic_data_4.mbm' On='install'/>
                             <!-- 単一漢字辞書は .mbm に同梱されるため配布しない
                                  （single-dict オプションの明示指定で上書きは可能）。 -->
                             <!-- 人名辞書。読み・フラグは .mbm に同梱済みのため配布しない。 -->

@@ -15,7 +15,7 @@
 //!
 //! 実行例:
 //! ```text
-//! MOMO_BENCH_MODEL=../../dataset/basic_data_4.mbm MOMO_BENCH_TEXT=sample.txt \
+//! MOMO_BENCH_MODEL=../../dataset/basic_data_7_compact.mbm MOMO_BENCH_TEXT=sample.txt \
 //!   cargo test --release -p momors-core --lib char_latency_probe -- --ignored --nocapture --test-threads=1 \
 //!   > timings.tsv
 //! ```

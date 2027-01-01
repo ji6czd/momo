@@ -17,25 +17,23 @@ tasks:
       - uv run trainer createdata --raw '{{.DATASET_DIR}}/basic_raw.tsv'
       - uv run makedic {{.DATASET_DIR}}/basic_data.tsv {{.DATASET_DIR}}/single_character_dic.tsv
 
-  # 配布するモデルは 3 つ（2026-12-15 に w5 をやめた）:
+  # 配布するモデルは 2 つ（2026-12-15 に w5、2027-01-02 に small＝w4 をやめた）:
   #   large  basic_data_7.mbm          w7（遠い文脈は漢字だけ）
   #   medium basic_data_7_compact.mbm  同じ w7 の読みの重みを 0.03 で枝刈りした小さい版（学習はしない）
-  #   small  basic_data_4.mbm          w4（組み込み向け・速さ重視）
+  # small をやめたのは、medium のほうが小さく正確で、ESP32-P4 でも速いため。w4 は学習にも
+  # large より時間がかかった。trainer train --window 4 で今でも作れる。
   # 境界モデル（GBDT）の区切りは、trainer の既定で全行から作る（2026-12-15。抜き取りだと
   # 乱数の種や行数で区切りが変わり、データを足しただけで境界の出力が揺れる）。
-  # 境界モデルの木は、3 つとも 200 本・葉 31（trainer の既定）で揃える（2026-12-28）。
-  # small は速さを優先して 100 本・葉 23 だったが、推論を葉のマスクにして木を増やしても
-  # ほとんど遅くならなくなった。揃えると dev の境界誤りは 378→290、学習した文の誤りは
-  # 2,177→495 に減る。葉 32（マスクで扱える上限）にしても、初めて見る文の誤りは変わらない。
+  # 境界モデルの木は 200 本・葉 31（trainer の既定）。葉 32（マスクで扱える上限）にしても、
+  # 初めて見る文の誤りは変わらない（2026-12-28）。
   # 読みモデルには、文をマスあけや句読点で区切った一片も、短い入力の例として軽い重みで足す
-  # （--fragment-weight 0.25、2026-12-26。dev の漢字の誤りは large 799→730、small 1,039→985）。
+  # （--fragment-weight 0.25、2026-12-26。dev の漢字の誤りは large 799→730）。
   train:
     desc: Train the model (Python)
     deps: [createdata]
     cmds:
       - uv run trainer train --tsv '{{.DATASET_DIR}}/basic_data.tsv' --name-dict '{{.DATASET_DIR}}/person_name_dic.tsv' --window 7 --jobs {{.JOBS}} --boundary-n-estimators 200 --far-context kanji --fragment-weight 0.25
       - uv run python -m momo_train.exporter '{{.DATASET_DIR}}/basic_data_7.zip' '{{.DATASET_DIR}}/basic_data_7_compact.mbm' --prune-threshold 0.03
-      - uv run trainer train --tsv '{{.DATASET_DIR}}/basic_data.tsv' --name-dict '{{.DATASET_DIR}}/person_name_dic.tsv' --window 4 --jobs {{.JOBS}} --boundary-n-estimators 200 --fragment-weight 0.25
 
   test:
     desc: Run Python tests

@@ -950,7 +950,6 @@ public partial class MainForm : Form
     // ---- 読みのモデル（点訳メニュー） ----
 
     // settings.json の Model に書く名前。
-    private const string ModelSmall = "small";
     private const string ModelMedium = "medium";
     private const string ModelLarge = "large";
     private const string ModelBert = "bert";
@@ -958,7 +957,6 @@ public partial class MainForm : Form
     // モデル名 → (.mbm のファイル名, メニューに出す名前)。BERT は Large の .mbm に BERT を足す。
     private static readonly Dictionary<string, (string File, string DisplayName)> Models = new()
     {
-        [ModelSmall] = ("basic_data_4.mbm", "Small"),
         [ModelMedium] = ("basic_data_7_compact.mbm", "Medium"),
         [ModelLarge] = ("basic_data_7.mbm", "Large"),
         [ModelBert] = ("basic_data_7.mbm", "BERT"),
@@ -972,7 +970,6 @@ public partial class MainForm : Form
 
     private ToolStripMenuItem ModelMenuItem(string model) => model switch
     {
-        ModelSmall => modelSmallMenuItem,
         ModelMedium => modelMediumMenuItem,
         ModelLarge => modelLargeMenuItem,
         _ => modelBertMenuItem,
@@ -983,7 +980,7 @@ public partial class MainForm : Form
 
     /// <summary>
     /// 使えるモデルだけを選べるようにし、設定のモデルを選ぶ。設定のモデルが使えない環境では
-    /// Large → Medium → Small の順に使えるものへ切り替える（設定の値は書き換えないので、
+    /// Large → Medium の順に使えるものへ切り替える（設定の値は書き換えないので、
     /// あとでモデルを置けば元に戻る）。どれも無ければ選択なし（点訳時にエラーを出す）。
     /// </summary>
     private void InitModelMenu()
@@ -992,8 +989,10 @@ public partial class MainForm : Form
         foreach (var model in Models.Keys)
             ModelMenuItem(model).Enabled = IsModelAvailable(model);
 
-        var preferred = Models.ContainsKey(_settings.Model) ? _settings.Model : ModelBert;
-        var effective = new[] { preferred, ModelLarge, ModelMedium, ModelSmall }
+        // 0.15 まであった Small を選んでいた人には、代わりに Medium を使う。
+        var setting = _settings.Model == "small" ? ModelMedium : _settings.Model;
+        var preferred = Models.ContainsKey(setting) ? setting : ModelBert;
+        var effective = new[] { preferred, ModelLarge, ModelMedium }
             .FirstOrDefault(IsModelAvailable);
         if (effective != null) ApplyModel(effective);
     }

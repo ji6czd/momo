@@ -15,6 +15,9 @@ use momors_core::{FloatPredictor, PredictionResult, Predictor, PredictorConfig};
 
 #[cfg(feature = "bert")]
 mod bert_args;
+mod model_size;
+
+use model_size::ModelSize;
 
 fn data_dir() -> PathBuf {
     if let Ok(dir) = std::env::var("MOMO_DATASET_DIR") {
@@ -26,28 +29,6 @@ fn data_dir() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("."))
 }
 
-/// モデルサイズの選択肢
-///
-/// - small: w4（組み込み向け・速さ重視）
-/// - medium: large の読みの重みを枝刈りした小さい版
-/// - large: w7（標準）
-#[derive(Debug, Clone, ValueEnum)]
-enum ModelSize {
-    Small,
-    Medium,
-    Large,
-}
-
-impl ModelSize {
-    fn file_path(&self) -> &'static str {
-        match self {
-            ModelSize::Small => "basic_data_4.mbm",
-            ModelSize::Medium => "basic_data_7_compact.mbm",
-            ModelSize::Large => "basic_data_7.mbm",
-        }
-    }
-}
-
 /// 日本語の漢字かな交じり文をかなに変換する。
 #[derive(Debug, Parser)]
 #[command(name = "momo", version, about, long_about = None)]
@@ -56,8 +37,8 @@ struct Cli {
     #[arg(long)]
     model_file: Option<String>,
 
-    /// 使用するモデルのサイズ (small, medium, large)
-    #[arg(long, default_value = "large")]
+    /// 使用するモデルのサイズ (medium, large)
+    #[arg(long, default_value = "large", value_parser = ModelSize::parse)]
     model: ModelSize,
 
     /// 単一文字辞書ファイル (.tsv) のパス（省略時はモデル .mbm に同梱された辞書を使用）

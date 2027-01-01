@@ -206,9 +206,17 @@ def test_toggling_nabcc_keeps_engine(nvda):
 def test_settings_change_reloads_engine(nvda):
     nvda.louisHelper.translate([MOMO, PATTERNS], "猫")
     assert nvda.plugin._engine.model == "large"
+    nvda.conf["momoBraille"]["model"] = "medium"
+    nvda.louisHelper.translate([MOMO, PATTERNS], "猫")
+    assert nvda.plugin._engine.model == "medium"
+
+
+def test_removed_small_model_uses_medium(nvda):
+    """0.15 まであった small が設定に残っていても、medium で点訳する。"""
     nvda.conf["momoBraille"]["model"] = "small"
     nvda.louisHelper.translate([MOMO, PATTERNS], "猫")
-    assert nvda.plugin._engine.model == "small"
+    assert nvda.plugin._engine.model == "medium"
+    assert nvda.originalCalls == []
 
 
 @pytest.mark.parametrize("table", [MOMO, NO_CONVERSION])

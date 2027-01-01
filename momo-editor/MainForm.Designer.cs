@@ -38,7 +38,6 @@ partial class MainForm
         tableGrade2MenuItem = new ToolStripMenuItem();
         translateMenu = new ToolStripMenuItem();
         modelMenu = new ToolStripMenuItem();
-        modelSmallMenuItem = new ToolStripMenuItem();
         modelMediumMenuItem = new ToolStripMenuItem();
         modelLargeMenuItem = new ToolStripMenuItem();
         modelBertMenuItem = new ToolStripMenuItem();
@@ -185,22 +184,18 @@ partial class MainForm
         // 使えるかどうか（モデルのファイルがあるか）は実行時に調べて、無いものは選べなくする。
         modelMenu.Text = "モデル(&M)";
         modelMenu.DropDownItems.AddRange(new ToolStripItem[] {
-            modelSmallMenuItem,
             modelMediumMenuItem,
             modelLargeMenuItem,
             modelBertMenuItem,
         });
 
-        modelSmallMenuItem.Text = "&1 Small";
-        modelSmallMenuItem.Click += (_, _) => SelectModel(ModelSmall);
-
-        modelMediumMenuItem.Text = "&2 Medium";
+        modelMediumMenuItem.Text = "&1 Medium";
         modelMediumMenuItem.Click += (_, _) => SelectModel(ModelMedium);
 
-        modelLargeMenuItem.Text = "&3 Large";
+        modelLargeMenuItem.Text = "&2 Large";
         modelLargeMenuItem.Click += (_, _) => SelectModel(ModelLarge);
 
-        modelBertMenuItem.Text = "&4 BERT";
+        modelBertMenuItem.Text = "&3 BERT";
         modelBertMenuItem.Click += (_, _) => SelectModel(ModelBert);
 
         // 英語点字: 英字だけの行に使う UEB のグレードを切り替える（日本語行は常に日本語１級）。
@@ -332,7 +327,6 @@ partial class MainForm
     private ToolStripMenuItem tableGrade2MenuItem;
     private ToolStripMenuItem translateMenu;
     private ToolStripMenuItem modelMenu;
-    private ToolStripMenuItem modelSmallMenuItem;
     private ToolStripMenuItem modelMediumMenuItem;
     private ToolStripMenuItem modelLargeMenuItem;
     private ToolStripMenuItem modelBertMenuItem;

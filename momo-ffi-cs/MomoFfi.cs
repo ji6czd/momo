@@ -807,7 +807,7 @@ public static class MomoFfi
 
     /// <summary>
     /// <see cref="GetPredictor"/> が読む .mbm のパス。null なら既定（.mbm を探す場所の
-    /// Large → Medium → Small の順で最初に見つかったもの）。
+    /// Large → Medium の順で最初に見つかったもの）。
     /// </summary>
     /// <remarks>値を変えたときの扱いは <see cref="CustomDictPath"/> と同じ。</remarks>
     public static string? ModelPath
@@ -931,10 +931,10 @@ public static class MomoFfi
         yield return AppContext.BaseDirectory;
     }
 
-    // モデルファイル (.mbm) を探す。large→medium→small の順に優先する。
+    // モデルファイル (.mbm) を探す。large→medium の順に優先する。
     static string? FindModelPath()
     {
-        string[] models = ["basic_data_7.mbm", "basic_data_7_compact.mbm", "basic_data_4.mbm"];
+        string[] models = ["basic_data_7.mbm", "basic_data_7_compact.mbm"];
         foreach (var dir in DataDirs())
             foreach (var model in models)
             {

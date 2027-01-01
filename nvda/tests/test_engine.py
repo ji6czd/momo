@@ -173,7 +173,7 @@ def test_reading(engine: MomoEngine):
 def test_translate_line_english_none_uses_japanese_table():
     """english=None なら英語の行も日本語の点字（外字符）で書く。"""
     translator = momors_py.BrailleTranslator(english=None)
-    line = translator.translate_line("OK", momors_py.Predictor.from_bundled("small"))
+    line = translator.translate_line("OK", momors_py.Predictor.from_bundled("medium"))
     assert line.language == "japanese"
     assert line.has_prediction
 

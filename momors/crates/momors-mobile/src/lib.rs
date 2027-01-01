@@ -354,7 +354,7 @@ mod tests {
         let Ok(dir) = std::env::var("MOMO_DATASET_DIR") else {
             return;
         };
-        let bytes = std::fs::read(Path::new(&dir).join("basic_data_4.mbm")).unwrap();
+        let bytes = std::fs::read(Path::new(&dir).join("basic_data_7_compact.mbm")).unwrap();
         let p = Predictor::new(bytes).unwrap();
         let r = p.predict("吾輩は猫である".to_string()).unwrap();
         // kana にはマスあけ（空白）が入るので、読みだけを比べる

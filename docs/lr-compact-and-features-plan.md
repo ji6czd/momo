@@ -41,7 +41,7 @@
 ### 記録項目
 1. **精度（`dev`）**: `kanji_slot_acc`、`slot_acc`、`sentence_exact`、`boundary_f1`。
 2. **文脈読み分け**: `dataset/eval_context.tsv`（`dev` 行）での語別・読み別正答率。
-3. **回帰テスト**: `eval/run_regression.sh`（`small`, `medium`, `large`）。
+3. **回帰テスト**: `eval/run_regression.sh`（`medium`, `large`）。
 4. **サイズ・メモリ**: `.mbm` 全体サイズ、`exporter.py` 出力のセクション別内訳（語彙テーブル / 読みモデル重み / 境界モデル）、`momors-core`（`diagnostics` feature）での展開後ヒープ使用量。
 
 ---
@@ -140,7 +140,7 @@ Step 2A で採用が決まった特徴量について、以下を一貫して更
 1. **全データモデルでの検証**:
    - `dataset/basic_raw.tsv` 全体から Phase 1＋2 の最適設定で `w4` / `w5` / `w7` を再学習・エクスポート。
    - `eval/compare_models.py` で旧モデルからの差分（`lost`: 旧○→新× の有無）を確認。
-   - `eval/run_regression.sh`（`small`, `medium`, `large`）をすべてパスさせる。
+   - `eval/run_regression.sh`（`medium`, `large`）をすべてパスさせる。
 2. **デプロイ先での動作確認**:
    - **ESP32-P4（`momors-esp32`）**: 採用モデル（`w4` または軽量化 `w5`）が 12MB パーティションに収まり、実機またはメモリ計測で推論遅延・PSRAM 残量に問題がないことを確認。
    - **WASM（`momors-wasm`）**: `task wasm` でモデル同梱ビルドと基本推論が通ることを確認。

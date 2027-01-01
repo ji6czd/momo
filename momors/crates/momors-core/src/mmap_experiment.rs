@@ -13,7 +13,7 @@
 //!
 //! 実行例:
 //! ```text
-//! MOMO_BENCH_MODEL=../../dataset/basic_data_4.mbm cargo test --release -p momors-core \
+//! MOMO_BENCH_MODEL=../../dataset/basic_data_7_compact.mbm cargo test --release -p momors-core \
 //!   --lib mmap_experiment -- --ignored --nocapture --test-threads=1
 //! ```
 

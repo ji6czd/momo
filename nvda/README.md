@@ -53,7 +53,7 @@ uv run --no-project -p 3.13 python -X utf8 nvda/bench_engine.py   # 文は既定
 
 ## 設定（NVDA の設定の「momo 点訳」）
 
-- 読みのモデル: 標準（large）／中（medium）／小（small）。同梱モデルから選ぶ。
+- 読みのモデル: 標準（large）／中（medium）。同梱モデルから選ぶ。0.15 まであった小（small）が設定に残っていれば、medium に読み替える。
 - カスタム辞書: momo のカスタム辞書（TSV）のパス。空欄なら使わない。
 
 保存するときに読み込んでみて、失敗したら知らせて保存しない。

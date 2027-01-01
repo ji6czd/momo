@@ -8,7 +8,7 @@ class AppSettings
     public int UndoStackSize { get; set; } = 64;
 
     /// <summary>
-    /// 点訳に使うモデル（"small" / "medium" / "large" / "bert"）。既定は BERT。
+    /// 点訳に使うモデル（"medium" / "large" / "bert"）。既定は BERT。
     /// 選んだモデルが無い環境では、起動時に使えるものへ切り替える（この値は書き換えない）。
     /// </summary>
     public string Model { get; set; } = "bert";

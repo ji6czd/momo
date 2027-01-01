@@ -19,8 +19,7 @@ task train JOBS=16    # 並列の数を変える
 | ファイル | 大きさの名前 | 内容 |
 |---|---|---|
 | `basic_data_7.mbm` | large | 前後 3 字ずつを見て読みを決める |
-| `basic_data_7_compact.mbm` | medium | large から、影響の小さい重みを除いて小さくしたもの |
-| `basic_data_4.mbm` | small | 見る範囲を狭くした、組み込み機器向けの小さいもの |
+| `basic_data_7_compact.mbm` | medium | large から、影響の小さい重みを除いて小さくしたもの。組み込み機器にも向く |
 
 学習の設定は、[Taskfile.yml](Taskfile.yml) の `train` にあります。モデルは作れるものなので、Git には入れません。
 

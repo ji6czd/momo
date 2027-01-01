@@ -78,10 +78,10 @@ def main() -> None:
 
     jp = "".join(japanese_lines(args.sentences))
     en = (ROOT / "LICENSE").read_text(encoding="utf-8").replace("\n", " ")
-    engines = {m: MomoEngine(momors_py, m, cacheSize=0) for m in ("large", "small")}
+    engines = {m: MomoEngine(momors_py, m, cacheSize=0) for m in ("large", "medium")}
 
     print(
-        f"{'字数':>8} | {'momo large':>10} | {'momo small':>10} | {'louis 漢点字':>12} | {'louis UEB2(英文)':>15}"
+        f"{'字数':>8} | {'momo large':>10} | {'momo medium':>11} | {'louis 漢点字':>12} | {'louis UEB2(英文)':>15}"
     )
     for n in SIZES:
         text = repeat_to(jp, n)

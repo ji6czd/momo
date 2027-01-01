@@ -28,7 +28,7 @@ import momors_py
 from bench_text import DEFAULT_SENTENCES, japanese_lines
 from engine import MomoEngine
 
-MODELS = ("large", "medium", "small")
+MODELS = ("large", "medium")
 LONG_SIZES = (100, 500, 1000, 1500, 2000, 8000, 65536)
 
 

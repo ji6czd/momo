@@ -37,7 +37,6 @@ _HAS_BERT = (_BERT_DIR / "reading_bert.int8.onnx").is_file()
 
 # モデル名 → (同梱モデルの名前, BERT を使うか, フォームの表示名)
 _models = {
-    "small": ("small", False, "Small (約3.4MB)"),
     "medium": ("medium", False, "Medium (約3.9MB)"),
     "large": ("large", False, "Large (約8.0MB)"),
 }
@@ -179,6 +178,8 @@ def predict() -> str:
         abort(400, "source パラメータが必要です")
 
     model = request.args.get("model", "large")
+    if model == "small":  # 廃止したモデル。前に作ったリンクも開けるようにする
+        model = "medium"
     if model not in _models:
         abort(400, "model パラメータが不正です")
     with _semaphore:

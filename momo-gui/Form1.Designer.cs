@@ -23,7 +23,6 @@ partial class MainForm
         cmbOutputFormat = new ComboBox();
         chkEnglishGrade2 = new CheckBox();
         grpModel = new GroupBox();
-        rdoSmall = new RadioButton();
         rdoMedium = new RadioButton();
         rdoLarge = new RadioButton();
         rdoBert = new RadioButton();
@@ -97,25 +96,19 @@ partial class MainForm
         grpModel.Location = new Point(12, 136);
         grpModel.Size = new Size(200, 88);
         grpModel.Text = "モデル";
-        grpModel.Controls.Add(rdoSmall);
         grpModel.Controls.Add(rdoMedium);
         grpModel.Controls.Add(rdoLarge);
         grpModel.Controls.Add(rdoBert);
 
-        // rdoSmall
-        rdoSmall.AutoSize = true;
-        rdoSmall.Location = new Point(10, 22);
-        rdoSmall.Text = "Small";
-
         // rdoMedium
         rdoMedium.AutoSize = true;
-        rdoMedium.Location = new Point(72, 22);
+        rdoMedium.Location = new Point(10, 22);
         rdoMedium.Text = "Medium";
 
         // rdoLarge
         rdoLarge.AutoSize = true;
         rdoLarge.Checked = true;
-        rdoLarge.Location = new Point(148, 22);
+        rdoLarge.Location = new Point(86, 22);
         rdoLarge.Text = "Large";
 
         // rdoBert
@@ -225,7 +218,6 @@ partial class MainForm
     private ComboBox cmbOutputFormat;
     private CheckBox chkEnglishGrade2;
     private GroupBox grpModel;
-    private RadioButton rdoSmall;
     private RadioButton rdoMedium;
     private RadioButton rdoLarge;
     private RadioButton rdoBert;

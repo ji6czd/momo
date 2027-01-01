@@ -13,7 +13,7 @@ use std::io::{self, BufRead, IsTerminal, Write};
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use clap::{Parser, Subcommand, ValueEnum};
+use clap::{Parser, Subcommand};
 use momors_core::{
     DecisionSource, FloatPredictor, Predictor, PredictorConfig, TraceResult, TraceSplit,
 };
@@ -21,6 +21,10 @@ use momors_core::{
 #[cfg(feature = "bert")]
 #[path = "../bert_args.rs"]
 mod bert_args;
+#[path = "../model_size.rs"]
+mod model_size;
+
+use model_size::ModelSize;
 
 fn data_dir() -> PathBuf {
     if let Ok(dir) = std::env::var("MOMO_DATASET_DIR") {
@@ -32,28 +36,6 @@ fn data_dir() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("."))
 }
 
-/// モデルサイズの選択肢（`momo` 本体と同じ対応）。
-///
-/// - small: w4（組み込み向け・速さ重視）
-/// - medium: large の読みの重みを枝刈りした小さい版
-/// - large: w7（標準）
-#[derive(Debug, Clone, ValueEnum)]
-enum ModelSize {
-    Small,
-    Medium,
-    Large,
-}
-
-impl ModelSize {
-    fn file_path(&self) -> &'static str {
-        match self {
-            ModelSize::Small => "basic_data_4.mbm",
-            ModelSize::Medium => "basic_data_7_compact.mbm",
-            ModelSize::Large => "basic_data_7.mbm",
-        }
-    }
-}
-
 /// momo の読みモデルを覗く診断ツール。
 #[derive(Debug, Parser)]
 #[command(name = "momo-inspect", version, about, long_about = None)]
@@ -62,8 +44,8 @@ struct Cli {
     #[arg(long, global = true)]
     model_file: Option<String>,
 
-    /// 使用するモデルのサイズ (small, medium, large)
-    #[arg(long, default_value = "large", global = true)]
+    /// 使用するモデルのサイズ (medium, large)
+    #[arg(long, default_value = "large", value_parser = ModelSize::parse, global = true)]
     model: ModelSize,
 
     /// 単一文字辞書ファイル (.tsv) のパス（省略時はモデルに同梱された辞書を使用）

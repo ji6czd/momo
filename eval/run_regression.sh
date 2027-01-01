@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 #
-# 回帰テスト: dataset/eval_regression.tsv の各入力を全ウィンドウ(small/medium/large)で
+# 回帰テスト: dataset/eval_regression.tsv の各入力を medium・large の両モデルで
 # 推論し、期待するかな出力（マスあけ込み）と一致するか検証する。
 #
 # 使い方:
-#   bash eval/run_regression.sh            # 全窓を検証
-#   bash eval/run_regression.sh medium     # 特定の窓だけ
+#   bash eval/run_regression.sh            # 両方を検証
+#   bash eval/run_regression.sh medium     # 片方だけ
 #   MOMO_ARGS="--bert" bash eval/run_regression.sh large   # momo に追加の引数を渡す（--bert-dir DIR でモデルの場所を指定）
 #                                          # （BERT 読みモードは feature bert 付きの momo.exe が要る）
 #
@@ -22,7 +22,7 @@ DATA="$ROOT/dataset/eval_regression.tsv"
 if [ $# -ge 1 ]; then
   MODELS=("$@")
 else
-  MODELS=(small medium large)
+  MODELS=(medium large)
 fi
 
 if [ ! -x "$MOMO" ] && [ ! -f "$MOMO" ]; then
@@ -71,7 +71,7 @@ done
 
 echo "--------------------------------------------------"
 if [ "$total_fail" -eq 0 ]; then
-  echo "✅ 全 ${n} ケース × ${#MODELS[@]} 窓 すべて pass"
+  echo "✅ 全 ${n} ケース × ${#MODELS[@]} モデル すべて pass"
   exit 0
 else
   echo "❌ ${total_fail} 件が不一致"

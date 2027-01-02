@@ -1,13 +1,13 @@
 """A2: 学習データの量を変えて w7 を学習し、dev での伸び方から律速を判定する。
 
-各回は work/frac_XXX/ に train の先頭 N 行を basic_raw.tsv として置き、本番の
+各回は work/frac_XXX/ に train の先頭 N 行を braille_basic_raw.tsv として置き、本番の
 `task train` と同じ手順（createdata → makedic → train --window 7
 --boundary-n-estimators 200）を momo-train の環境（uv run --project trainer/momo-train）で回す。
 学習済みの回は飛ばす（--force で学び直す）。評価は momors_py で dev を推論する。
 
     uv run python 02_learning_curve.py [--fracs 25,50,75,100] [--jobs 16] [--force] [--eval-only]
 
-出力: work/learning_curve.tsv（回ごとの指標）。本番モデル（dataset/basic_data_7.mbm）も
+出力: work/learning_curve.tsv（回ごとの指標）。本番モデル（dataset/braille_basic_large.mbm）も
 参考として並べるが、これは dev を含めて学習しているので値は高めに出る。
 """
 
@@ -54,9 +54,11 @@ def run(cmd: list[str]) -> None:
 
 def train_fraction(frac: int, train_lines: list[str], jobs: int, force: bool) -> None:
     d = frac_dir(frac)
-    raw = os.path.join(d, "basic_raw.tsv")
-    data = os.path.join(d, "basic_data.tsv")  # createdata は *_raw.tsv → *_data.tsv
-    mbm = os.path.join(d, "basic_data_7.mbm")
+    raw = os.path.join(d, "braille_basic_raw.tsv")
+    data = os.path.join(
+        d, "braille_basic_data.tsv"
+    )  # createdata は *_raw.tsv → *_data.tsv
+    mbm = os.path.join(d, "braille_basic_large.mbm")
     if os.path.exists(mbm) and not force:
         print(f"[{frac}%] 学習済み: {mbm}")
         return
@@ -77,6 +79,8 @@ def train_fraction(frac: int, train_lines: list[str], jobs: int, force: bool) ->
         "train",
         "--tsv",
         data,
+        "--model",
+        os.path.splitext(mbm)[0],
         "--window",
         "7",
         "--jobs",
@@ -109,12 +113,15 @@ def main() -> None:
     models = [
         (
             f"{frac}% ({round(len(train_lines) * frac / 100)}行)",
-            os.path.join(frac_dir(frac), "basic_data_7.mbm"),
+            os.path.join(frac_dir(frac), "braille_basic_large.mbm"),
         )
         for frac in fracs
     ]
     models.append(
-        ("本番 w7（dev を含む・参考）", os.path.join(DATASET, "basic_data_7.mbm"))
+        (
+            "本番 w7（dev を含む・参考）",
+            os.path.join(DATASET, "braille_basic_large.mbm"),
+        )
     )
 
     rows = []

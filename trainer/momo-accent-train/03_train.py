@@ -1,8 +1,8 @@
-"""accent_raw.tsv からアクセントのモデルを学ぶ。
+"""accent_basic_raw.tsv からアクセントのモデルを学ぶ。
 
     task accent:train
 
-学習に要るのは dataset/ の basic_raw.tsv と accent_raw.tsv だけ。--work に 01_compare.py と同じ
+学習に要るのは dataset/ の braille_basic_raw.tsv と accent_basic_raw.tsv だけ。--work に 01_compare.py と同じ
 フォルダーを渡すと、JSUT の人手のラベルでも採点する（Koyori などの結果を、比べるために読む）。JSUT は
 採点だけに使う。採点は、読みが人手のラベルと全部の手法で一致した文だけで行い、重みは int8 に丸めてから使う。
 """
@@ -132,7 +132,7 @@ def score_jsut(work: Path, jsut: Path, guess: Callable[[list], list]) -> None:
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawTextHelpFormatter)
     ap.add_argument("--work", type=Path, help="JSUT でも採点するときの、作業用のフォルダー")
-    ap.add_argument("--out", type=Path, default=momo_data.ROOT / "dataset/accent.mba")
+    ap.add_argument("--out", type=Path, default=momo_data.ROOT / "dataset/accent_basic.mba")
     ap.add_argument("--min-agreement", type=float, default=0.0, help="先生との一致がこれより低ければ失敗にする")
     ap.add_argument("--width", type=int, default=192)
     ap.add_argument("--layers", type=int, default=4)

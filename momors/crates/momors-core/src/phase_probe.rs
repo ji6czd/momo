@@ -7,7 +7,7 @@
 //!
 //! 実行例:
 //! ```text
-//! MOMO_BENCH_MODEL=../../dataset/basic_data_7_compact.mbm MOMO_BENCH_TEXT=source.txt \
+//! MOMO_BENCH_MODEL=../../dataset/braille_basic_medium.mbm MOMO_BENCH_TEXT=source.txt \
 //!   cargo test --release -p momors-core --features diagnostics \
 //!   --lib phase_probe -- --ignored --nocapture --test-threads=1
 //! ```

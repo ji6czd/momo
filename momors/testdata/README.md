@@ -37,8 +37,8 @@ loader のテストで使用するモデルファイル。
   python3 testdata/gen_fixture_mbm_gbdt.py
   ```
 
-実モデル (`basic_data.mbm` 等) を置きたい場合は、サイズが大きいので
-`.gitignore` に追加することを推奨。同様に `basic_data.mbmf`
+実モデル (`braille_basic_large.mbm` 等) を置きたい場合は、サイズが大きいので
+`.gitignore` に追加することを推奨。同様に `braille_basic_large.mbmf`
 （`momo_train.exporter.export_float()` が書き出す量子化前サイドカー、
 `.mbm` の学習ツール `momopy train` を実行すると自動生成される）も
 サイズが大きいため `.gitignore` に追加することを推奨。

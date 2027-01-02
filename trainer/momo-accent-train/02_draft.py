@@ -1,12 +1,12 @@
-"""アクセントのマスター（accent_raw.tsv）を点検し、まだ無い文の下書きを後ろに足す。
+"""アクセントのマスター（accent_basic_raw.tsv）を点検し、まだ無い文の下書きを後ろに足す。
 
     task accent:draft
 
-dataset/accent_raw.tsv は「原文 TAB アクセント」で、手で直してよい。仮名は basic_raw.tsv の注釈のままで、
+dataset/accent_basic_raw.tsv は「原文 TAB アクセント」で、手で直してよい。仮名は braille_basic_raw.tsv の注釈のままで、
 `'` は下がる所、`|` は句の切れ目、`、。？` は休止。`[ ]` で囲んだ所は学習に使わない（下書きでは、
 Mecari の読みが注釈と合わなかった所）。
 
-今ある行は書き換えない。basic_raw.tsv の読みを直して合わなくなった行は、行番号を表示する。手で直すか、
+今ある行は書き換えない。braille_basic_raw.tsv の読みを直して合わなくなった行は、行番号を表示する。手で直すか、
 --redo を付けて、合わない行だけ下書きを作り直す。
 """
 
@@ -102,7 +102,7 @@ def main() -> None:
             wrong.append((text, words))
             print(f"{number} 行目 {e}")
     for text in accents.keys() - {text for text, _ in data}:
-        print(f"{accents[text][0]} 行目 basic_raw.tsv に無い文です（学習には使わない）")
+        print(f"{accents[text][0]} 行目 braille_basic_raw.tsv に無い文です（学習には使わない）")
     print(f"{master.name} {len(accents)} 文：注釈と合わない行 {len(wrong)}、まだ無い文 {len(new)}")
 
     todo = new + (wrong if args.redo else [])

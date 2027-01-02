@@ -13,7 +13,7 @@
 //!
 //! 実行例:
 //! ```text
-//! MOMO_BENCH_MODEL=../../dataset/basic_data_7_compact.mbm cargo test --release -p momors-core \
+//! MOMO_BENCH_MODEL=../../dataset/braille_basic_medium.mbm cargo test --release -p momors-core \
 //!   --lib mmap_experiment -- --ignored --nocapture --test-threads=1
 //! ```
 
@@ -270,7 +270,7 @@ fn mmap_bench_csc_scores() {
 // できない）。
 //
 // ```text
-// MOMO_BENCH_MODEL=<path>.mbm MOMO_BENCH_CORPUS=<path>/basic_raw.tsv \
+// MOMO_BENCH_MODEL=<path>.mbm MOMO_BENCH_CORPUS=<path>/braille_basic_raw.tsv \
 //   cargo test --release -p momors-core --lib -- --ignored --exact \
 //   mmap_experiment::mmap_bench_memory_prepare --nocapture
 // cargo test --release -p momors-core --lib -- --ignored --exact \
@@ -324,7 +324,7 @@ fn read_raw<T: Copy + Default>(path: &std::path::Path) -> Vec<T> {
     buf
 }
 
-/// `basic_raw.tsv`（原文 \t 読み）の先頭 `n_lines` 行から原文列だけを取り、
+/// `braille_basic_raw.tsv`（原文 \t 読み）の先頭 `n_lines` 行から原文列だけを取り、
 /// 改行で連結して1つのテキストにする。実際の学習コーパスなので、
 /// 実運用に近い語彙の出現分布になる。
 #[cfg(windows)]
@@ -341,7 +341,7 @@ fn load_corpus_text(tsv_path: &str, n_lines: usize) -> String {
 #[cfg(windows)]
 fn corpus_path() -> String {
     std::env::var("MOMO_BENCH_CORPUS")
-        .expect("MOMO_BENCH_CORPUS 環境変数に basic_raw.tsv のパスを指定してください")
+        .expect("MOMO_BENCH_CORPUS 環境変数に braille_basic_raw.tsv のパスを指定してください")
 }
 
 #[cfg(windows)]

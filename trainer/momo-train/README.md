@@ -18,14 +18,14 @@ task train JOBS=16    # 並列の数を変える
 
 | ファイル | 大きさの名前 | 内容 |
 |---|---|---|
-| `basic_data_7.mbm` | large | 前後 3 字ずつを見て読みを決める |
-| `basic_data_7_compact.mbm` | medium | large から、影響の小さい重みを除いて小さくしたもの。組み込み機器にも向く |
+| `braille_basic_large.mbm` | large | 前後 3 字ずつを見て読みを決める |
+| `braille_basic_medium.mbm` | medium | large から、影響の小さい重みを除いて小さくしたもの。組み込み機器にも向く |
 
 学習の設定は、[Taskfile.yml](Taskfile.yml) の `train` にあります。モデルは作れるものなので、Git には入れません。
 
 ## 間違いを直す
 
-Momo の変換の間違いは、プログラムではなくデータで直します。間違えた語を含む文を `dataset/basic_raw.tsv` に足して、
+Momo の変換の間違いは、プログラムではなくデータで直します。間違えた語を含む文を `dataset/braille_basic_raw.tsv` に足して、
 学習し直します。
 
 1 行に 1 文ずつ、「原文 TAB 読み」を書きます。
@@ -75,7 +75,7 @@ echo "今日はいい天気です。" | momors/target/release/momo-inspect trace
 
 `task train` は、次の順に動きます。
 
-1. `trainer createdata`：`basic_raw.tsv` を、1 行に 1 字の学習データ（`basic_data.tsv`）にします。人名の辞書も作ります。
+1. `trainer createdata`：`braille_basic_raw.tsv` を、1 行に 1 字の学習データ（`braille_basic_data.tsv`）にします。人名の辞書も作ります。
 2. `makedic`：漢字 1 字ごとの読みの候補の辞書を作ります。
 3. `trainer train`：2 つのモデルを学習し、`.mbm` に書き出します。
 4. `python -m momo_train.exporter`：large から medium を作ります。

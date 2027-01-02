@@ -1,5 +1,5 @@
 // 典型的な呼び出し手順 (UTF-8 の場合)
-MomoPredictor p = momo_predictor_new("basic_data_7.mbm");
+MomoPredictor p = momo_predictor_new("braille_basic_large.mbm");
 MomoPrediction r = momo_predict(p, "東京都民のために");
 
 // ① かなテキスト取得（2フェーズ）

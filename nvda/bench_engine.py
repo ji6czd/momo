@@ -2,7 +2,7 @@
 
 使い方: uv run --no-project -p 3.13 python -X utf8 nvda/bench_engine.py [--sentences <ファイル>] [--lines 300]
 
-日本語は dataset/basic_raw.tsv の第 1 列（原文）の、漢字を含む行から等間隔に --lines 行を取る
+日本語は dataset/braille_basic_raw.tsv の第 1 列（原文）の、漢字を含む行から等間隔に --lines 行を取る
 （0 なら全部。読み方は bench_text.py）。NVDA は行が変わるたびにその行を点訳し直すので、
 キャッシュを使わない 1 行の時間と、行をつなげた長い段落の時間を出す。
 先に `task nvda` でアドオンを組み立てておくこと。

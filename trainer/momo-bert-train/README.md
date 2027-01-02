@@ -10,13 +10,13 @@
 ## データ
 
 ```bash
-uv run export_data                       # dataset/basic_raw.tsv から work/data/ を作り直す
-uv run export_data --w7 <train だけで学習した basic_data_7.mbm>   # dev に w7 の読みを添える
+uv run export_data                       # dataset/braille_basic_raw.tsv から work/data/ を作り直す
+uv run export_data --w7 <train だけで学習した braille_basic_large.mbm>   # dev に w7 の読みを添える
 ```
 
 - 原文のハッシュで train と dev に分ける（dev は約 1 割。足した文も同じ規則で振り分けるので、既存の dev は変わらない）。
 - 出力: `work/data/{train,dev}_full.jsonl`（行ごとの原文とスロット）、`{train,dev}_raw.tsv`、`meta.json`。
-- `basic_raw.tsv` を更新したら、その都度 `export_data` を実行する（`make_kit` は自動で実行する）。
+- `braille_basic_raw.tsv` を更新したら、その都度 `export_data` を実行する（`make_kit` は自動で実行する）。
 - モデルの保存先 `work/finetuned/` に入っているモデルは、学習したときのデータのラベル表を持つ。
   データを変えたあと、`step8_predict` と `step11_audit` は現在のデータとラベル表が合うモデルだけを読める
   （`step10_infer` は保存済みのラベル表を使うので、古いモデルも動く）。
@@ -27,11 +27,11 @@ dev の w7 比較（`step7_head` ほか）には、train だけで学習した w
 
 ```bash
 cd ../momo-train
-d=../momo-bert-train/work/w7_train && mkdir -p $d && cp ../momo-bert-train/work/data/train_raw.tsv $d/basic_raw.tsv
-uv run trainer createdata --raw $d/basic_raw.tsv
-uv run makedic $d/basic_data.tsv $d/single_character_dic.tsv
-uv run trainer train --tsv $d/basic_data.tsv --window 7 --jobs 16 --boundary-n-estimators 200
-cd ../momo-bert-train && uv run export_data --w7 work/w7_train/basic_data_7.mbm
+d=../momo-bert-train/work/w7_train && mkdir -p $d && cp ../momo-bert-train/work/data/train_raw.tsv $d/braille_basic_raw.tsv
+uv run trainer createdata --raw $d/braille_basic_raw.tsv
+uv run makedic $d/braille_basic_data.tsv $d/single_character_dic.tsv
+uv run trainer train --tsv $d/braille_basic_data.tsv --model $d/braille_basic_large --window 7 --jobs 16 --boundary-n-estimators 200
+cd ../momo-bert-train && uv run export_data --w7 work/w7_train/braille_basic_large.mbm
 ```
 
 （人名辞書を使うときは `--name-dict` を付ける。手順は `tools/llm_reading/02_learning_curve.py` と同じ。）
@@ -90,7 +90,7 @@ uv run export_onnx --name full --no-eval # 実用（全データで学習した�
 
 - 出力は `reading_bert.onnx`（float32）、`reading_bert.int8.onnx`（int8 量子化）、`labels.json`、`cands.json`、`vocab.txt`、`reference.jsonl`（Rust との突き合わせ用）、`meta.json`。
 - 配布用の `work/onnx/momo-bert-<名前>.zip` も作る（中は `momo-bert/`。int8 版・表・語彙・meta・NOTICE・LICENSE（元のモデルの Apache-2.0 の本文）。`--zip-f32` で float32 版も入る）。本体のリリースのあと `gh release upload <tag> work/onnx/momo-bert-full.zip` で上げる。
-- `meta.json` の `basic_raw_sha256` は、学習に使った basic_raw.tsv の SHA-256（改行コードは無視）。`export_data` → `make_kit` → `step9_finetune` の順に引き継がれる。書き出すときに今の basic_raw.tsv と違えば注意が出る（本体の w7 と同じデータから作ったかの確認）。
+- `meta.json` の `basic_raw_sha256` は、学習に使った braille_basic_raw.tsv の SHA-256（改行コードは無視）。`export_data` → `make_kit` → `step9_finetune` の順に引き継がれる。書き出すときに今の braille_basic_raw.tsv と違えば注意が出る（本体の w7 と同じデータから作ったかの確認）。
 - int8 版は、重みを 32 個ずつの組に分けて 8 ビットにする（MatMulNBits、約 121MB）。float32 版とほぼ同じ結果になる。
 - 境界も学習したモデル（`--boundary`）は、出力 `boundary_logits` も書き出す。momo 本体はこれがあればマスあけも BERT で決め、漢字の無い行も BERT に通す（読みだけに使うなら `momo --bert-no-boundary`、`momors_py.Predictor(..., bert_boundary=False)`）。
 

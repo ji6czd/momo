@@ -1,5 +1,5 @@
 # 読み分けの評価データ。形式は tools/llm_reading/09_eval_context.py の冒頭を参照。
-# bootstrap で basic_raw.tsv から取り出した初期データ。kind は自動判定なので見直す。cue は未判定（空欄）。
+# bootstrap で braille_basic_raw.tsv から取り出した初期データ。kind は自動判定なので見直す。cue は未判定（空欄）。
 id	word	expected	occ	text	context	kind	cue	split	note
 5分にな-1	5分にな	5フンニナ		午後の開始は1時5分になります。		counter		dev	
 5分にな-2	5分にな	5ブニナ		4打席に1回のヒットでも打率は2割5分になる。		counter		train	

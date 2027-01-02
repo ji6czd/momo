@@ -30,7 +30,8 @@ def main():
     trainer_parser.add_argument("--tsv", required=True)
     trainer_parser.add_argument(
         "--model",
-        help="学習済みモデルのファイルパス（デフォルトはtsvファイル名に基づく）",
+        help="出力するモデルのパス（拡張子なし。例: dataset/braille_basic_large）。"
+        "省略時は「TSV の名前_窓の大きさ」",
     )
     trainer_parser.add_argument(
         "--window",

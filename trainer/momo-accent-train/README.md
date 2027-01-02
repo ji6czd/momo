@@ -7,31 +7,31 @@ momo のアクセントのモデルを作るための、評価とデータ作り
 | `accent_lib.py` | 出力の読み取り、拍の書き方の統一、句の比較 |
 | `mecari_batch.cjs` | Google の Mecari（WASM）で、読みとアクセントを付ける |
 | `01_compare.py` | JSUT の人手のラベルを物差しに、Koyori・OpenJTalk・Mecari を比べる |
-| `momo_data.py` | `basic_raw.tsv` の注釈を、読み上げの拍と原文の位置にする（`momors-speech` を通す） |
-| `02_draft.py` | アクセントのマスター `dataset/accent_raw.tsv` を点検し、まだ無い文の下書きを後ろに足す |
+| `momo_data.py` | `braille_basic_raw.tsv` の注釈を、読み上げの拍と原文の位置にする（`momors-speech` を通す） |
+| `02_draft.py` | アクセントのマスター `dataset/accent_basic_raw.tsv` を点検し、まだ無い文の下書きを後ろに足す |
 | `accent_model.py` | 拍ごとの手がかりとネットワーク、`.mba` への書き出し。Rust の `accent.rs` と同じ計算 |
-| `03_train.py` | `accent_raw.tsv` から学び、Rust の計算と同じになるかを確かめる。`--work` を渡すと JSUT でも採点する |
+| `03_train.py` | `accent_basic_raw.tsv` から学び、Rust の計算と同じになるかを確かめる。`--work` を渡すと JSUT でも採点する |
 
 ## 学習のしかた
 
     task accent:train
 
-`dataset/accent.mba` ができる。要るのはリポジトリにある `basic_raw.tsv` と `accent_raw.tsv` だけで、CPU で
+`dataset/accent_basic.mba` ができる。要るのはリポジトリにある `braille_basic_raw.tsv` と `accent_basic_raw.tsv` だけで、CPU で
 5 分ほど。`.mba` は作れるものなので Git には入れず、リリースのときは GitHub Actions で学習する。
 
-`basic_raw.tsv` を直しても、そのまま学習できる（アクセントがまだ無い文と、読みが合わなくなった行は使わない。
+`braille_basic_raw.tsv` を直しても、そのまま学習できる（アクセントがまだ無い文と、読みが合わなくなった行は使わない。
 1 割を超えたら止まる）。
 
 ## アクセントのマスター
 
-`dataset/accent_raw.tsv` は `原文 TAB アクセント`。`basic_raw.tsv` と同じく、手で直して育てる。
+`dataset/accent_basic_raw.tsv` は `原文 TAB アクセント`。`braille_basic_raw.tsv` と同じく、手で直して育てる。
 
     このデータは古い。	コノ|デ'ータワ|フル'イ。
 
 - `'` は下がる所（直前の拍まで高い）。1 つの句に 1 つまでで、無ければ平板。
 - `|` は句の切れ目。`、。？` は休止で、注釈と同じ所に置く。
 - `[ ]` で囲んだ所は学習に使わない。
-- 仮名は `basic_raw.tsv` の注釈のまま（長音は `ー`、助詞の「は・へ・を」は `ワ`・`エ`・`ヲ`）。
+- 仮名は `braille_basic_raw.tsv` の注釈のまま（長音は `ー`、助詞の「は・へ・を」は `ワ`・`エ`・`ヲ`）。
 
 例文を足したら、次のコマンドで下書きを後ろに足す。**今ある行は書き換えない。** 書き方の誤りと、注釈と合わない行も
 行番号で示す。足す文が無ければ Mecari は要らない。
@@ -70,7 +70,7 @@ JSUT 以外の文（各 700 文のうち、読みが 3 つとも一致した文�
 | | Mecari と OpenJTalk | Mecari と Koyori | OpenJTalk と Koyori |
 |---|---|---|---|
 | JSUT（517 文） | 87.1% | 63.5% | 66.4% |
-| basic_raw（550 文） | 89.4% | 63.0% | 66.8% |
+| braille_basic_raw（550 文） | 89.4% | 63.0% | 66.8% |
 | CC100（465 文） | 89.7% | 68.0% | 69.9% |
 
 ## 下書き
@@ -82,7 +82,7 @@ JSUT 以外の文（各 700 文のうち、読みが 3 つとも一致した文�
 
 ## モデル（2027-01-01）
 
-`dataset/accent.mba`。拍ごとに「直後で下がる」「直後が句の切れ目」の点数を出す、
+`dataset/accent_basic.mba`。拍ごとに「直後で下がる」「直後が句の切れ目」の点数を出す、
 畳み込み 4 層・幅 192 のネットワーク（重み 90 万個を int8 にして 0.94 MB）。JSUT で採点するには、次のようにする。
 
     task accent:train -- --work <01_compare.py の作業用のフォルダー>

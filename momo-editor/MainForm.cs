@@ -957,9 +957,9 @@ public partial class MainForm : Form
     // モデル名 → (.mbm のファイル名, メニューに出す名前)。BERT は Large の .mbm に BERT を足す。
     private static readonly Dictionary<string, (string File, string DisplayName)> Models = new()
     {
-        [ModelMedium] = ("basic_data_7_compact.mbm", "Medium"),
-        [ModelLarge] = ("basic_data_7.mbm", "Large"),
-        [ModelBert] = ("basic_data_7.mbm", "BERT"),
+        [ModelMedium] = ("braille_basic_medium.mbm", "Medium"),
+        [ModelLarge] = ("braille_basic_large.mbm", "Large"),
+        [ModelBert] = ("braille_basic_large.mbm", "BERT"),
     };
 
     // 起動時に一度だけ調べる BERT モデルのフォルダ（使えなければ null）。

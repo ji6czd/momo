@@ -16,7 +16,7 @@ const DEFAULT_TEXT = "今日、東京でＴシャツを2枚買った。";
 // 読みモデル (.mbm)。既定は `task sdk:wasm` の出力先。環境変数 MOMO_MODEL で差し替えられる。
 const MODEL_PATH =
   process.env.MOMO_MODEL ||
-  new URL("../../../dist/sdk/wasm/data/basic_data_7.mbm", import.meta.url);
+  new URL("../../../dist/sdk/wasm/data/braille_basic_large.mbm", import.meta.url);
 
 // 端末で全角（2 桁）として表示される文字のおおまかな範囲。
 const WIDE =

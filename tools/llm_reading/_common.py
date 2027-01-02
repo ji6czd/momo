@@ -3,7 +3,7 @@
     from _common import *
 
 - ROOT / DATASET / MOMO_TRAIN / WORK / SPLIT_DIR  パス
-- parse_gold()       basic_raw.tsv の1行 → スロット列（momo_train の process_line_to_tsv を再利用）
+- parse_gold()       braille_basic_raw.tsv の1行 → スロット列（momo_train の process_line_to_tsv を再利用）
 - align_prediction() momors_py の予測を、正解と同じスロットに割り付ける
 - score()            スロット一致率・マスあけ F1 などの指標
 
@@ -32,7 +32,7 @@ MOMO_TRAIN = os.path.join(ROOT, "trainer", "momo-train")
 WORK = os.path.join(SCRIPT_DIR, "work")
 SPLIT_DIR = os.path.join(WORK, "split")
 
-RAW_PATH = os.path.join(DATASET, "basic_raw.tsv")
+RAW_PATH = os.path.join(DATASET, "braille_basic_raw.tsv")
 REGRESSION_PATH = os.path.join(DATASET, "eval_regression.tsv")
 TRAIN_RAW = os.path.join(SPLIT_DIR, "train_raw.tsv")
 DEV_RAW = os.path.join(SPLIT_DIR, "dev_raw.tsv")
@@ -44,7 +44,7 @@ _GROUP_RE = re.compile(r"\[(.*?)\]")  # get_units() と同じ [...] 記法
 
 
 def read_raw_numbered(path: str) -> list[tuple[int, str]]:
-    """basic_raw.tsv 形式のファイルから、空行と # 行を除いた (ファイルの行番号, 行) を返す。"""
+    """braille_basic_raw.tsv 形式のファイルから、空行と # 行を除いた (ファイルの行番号, 行) を返す。"""
     with open(path, encoding="utf-8") as f:
         return [
             (n, line.rstrip("\n"))
@@ -54,7 +54,7 @@ def read_raw_numbered(path: str) -> list[tuple[int, str]]:
 
 
 def read_raw_lines(path: str) -> list[str]:
-    """basic_raw.tsv 形式のファイルから、空行と # 行を除いた行を返す。"""
+    """braille_basic_raw.tsv 形式のファイルから、空行と # 行を除いた行を返す。"""
     return [line for _, line in read_raw_numbered(path)]
 
 
@@ -102,7 +102,7 @@ class Slot:
 
 @dataclass
 class GoldSentence:
-    raw: str  # basic_raw.tsv の行そのもの
+    raw: str  # braille_basic_raw.tsv の行そのもの
     text: str  # 推論に渡す原文（{…} と [...] の記法を除いたもの）
     slots: list[Slot]
 
@@ -117,7 +117,7 @@ class GoldSentence:
 
 
 def parse_gold(line: str, line_num: int = 0) -> GoldSentence:
-    """basic_raw.tsv の1行を、学習データと同じ行（スロット）に展開する。"""
+    """braille_basic_raw.tsv の1行を、学習データと同じ行（スロット）に展開する。"""
     raw_part = line.split("\t")[0]
     # process_line_to_tsv は注釈の不審点を print するので、ここでは黙らせる
     with contextlib.redirect_stdout(io.StringIO()):

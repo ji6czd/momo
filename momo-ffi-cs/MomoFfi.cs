@@ -934,7 +934,7 @@ public static class MomoFfi
     // モデルファイル (.mbm) を探す。large→medium の順に優先する。
     static string? FindModelPath()
     {
-        string[] models = ["basic_data_7.mbm", "basic_data_7_compact.mbm"];
+        string[] models = ["braille_basic_large.mbm", "braille_basic_medium.mbm"];
         foreach (var dir in DataDirs())
             foreach (var model in models)
             {

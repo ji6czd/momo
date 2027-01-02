@@ -1,4 +1,4 @@
-"""2つの .mbm（旧・新）を、basic_raw 全行・eval_context の「縁」・確認文で比べる診断スクリプト。
+"""2つの .mbm（旧・新）を、braille_basic_raw 全行・eval_context の「縁」・確認文で比べる診断スクリプト。
 
 データを足して学習し直したあと、学習済みの文が崩れていないか（旧○→新×）と、
 狙った読み分けが学習データに無い文にも広がったかを見る。
@@ -6,7 +6,7 @@
     uv run --no-project python eval/compare_models.py --old dataset/basic_data_7_20261130.mbm
     uv run --no-project python eval/compare_models.py --old A.mbm --new B.mbm --out diff.tsv
 
-momo.exe の --segment 出力は basic_raw の読み列と同じ記法なので、そのまま正解と突き合わせる。
+momo.exe の --segment 出力は braille_basic_raw の読み列と同じ記法なので、そのまま正解と突き合わせる。
 回帰セットは別に bash eval/run_regression.sh large で見る。
 """
 
@@ -19,12 +19,12 @@ import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 MOMO = os.path.join(ROOT, "momors", "target", "release", "momo.exe")
-RAW = os.path.join(ROOT, "dataset", "basic_raw.tsv")
+RAW = os.path.join(ROOT, "dataset", "braille_basic_raw.tsv")
 EVAL = os.path.join(ROOT, "dataset", "eval_context.tsv")
 SMALL_KANA = "ぁぃぅぇぉゃゅょゎァィゥェォャュョヮ"
 
 # 学習データに入れていない確認文（2026-11-30 の「縁」「〜避け」の手当てで使ったもの）。
-# ここに書いた文は basic_raw に足さない（足すと効果を測れなくなる）
+# ここに書いた文は braille_basic_raw に足さない（足すと効果を測れなくなる）
 PROBES = [
     # 〜避け＝ヨケ（学習データにある語）
     "窓に日避けを取り付けた。",
@@ -119,7 +119,7 @@ def compare_raw(old_model: str, new_model: str, out_path: str | None) -> None:
     new = run(new_model, texts, True, "新")
     o_ok = sum(o == g for o, (_, _, g) in zip(old, raw))
     n_ok = sum(x == g for x, (_, _, g) in zip(new, raw))
-    print(f"basic_raw 全 {len(raw)} 行: 正解と一致 旧 {o_ok} / 新 {n_ok}")
+    print(f"braille_basic_raw 全 {len(raw)} 行: 正解と一致 旧 {o_ok} / 新 {n_ok}")
     groups: dict[str, list] = {"lost": [], "gained": [], "changed": []}
     for (n, t, g), o, x in zip(raw, old, new):
         if o == x:
@@ -188,10 +188,10 @@ def main() -> None:
     ap.add_argument("--old", required=True, help="比べる元の .mbm")
     ap.add_argument(
         "--new",
-        default=os.path.join(ROOT, "dataset", "basic_data_7.mbm"),
-        help="新しい .mbm（既定: dataset/basic_data_7.mbm）",
+        default=os.path.join(ROOT, "dataset", "braille_basic_large.mbm"),
+        help="新しい .mbm（既定: dataset/braille_basic_large.mbm）",
     )
-    ap.add_argument("--out", help="basic_raw の差分を書き出す TSV")
+    ap.add_argument("--out", help="braille_basic_raw の差分を書き出す TSV")
     ap.add_argument(
         "--word",
         action="append",

@@ -30,7 +30,7 @@ if ($Uninstall) {
         Write-Host 'MOMO のインストーラーで入れた「Momo Koyori」が、すでに使えるようになっています。何も変更しませんでした。'
         exit 0
     }
-    foreach ($file in 'sapi\momors_sapi.dll', 'data\basic_data_7_compact.mbm', 'data\accent.mba', 'licenses') {
+    foreach ($file in 'sapi\momors_sapi.dll', 'data\braille_basic_medium.mbm', 'data\accent_basic.mba', 'licenses') {
         if (-not (Test-Path -LiteralPath (Join-Path $package $file))) {
             Write-Host "$file が見つかりません。ZIP ファイルをすべて展開してから、もう一度実行してください。"
             exit 1

@@ -2,7 +2,7 @@
 
     uv run make_kit
 
-basic_raw.tsv から学習データ（work/data/）を作り直してから詰めるので、キットは常に最新のデータになる。
+braille_basic_raw.tsv から学習データ（work/data/）を作り直してから詰めるので、キットは常に最新のデータになる。
 中身: pyproject（torch・transformers・numpy）、src/momo_bert_train/（common・encoder_core・step9_finetune）、
 work/data/（train_full.jsonl・dev_full.jsonl・meta.json）、train_all.sh（組ごとにまとめて回す）。
 出力: work/bert_kit.zip。作ったあとの手順も表示する。

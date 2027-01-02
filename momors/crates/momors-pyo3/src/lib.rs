@@ -127,7 +127,7 @@ fn attach_bert(
 ///
 /// ```python
 /// import momors_py
-/// p = momors_py.Predictor("basic_data_7.mbm")
+/// p = momors_py.Predictor("braille_basic_large.mbm")
 /// r = p.predict("吾輩は猫である")
 /// print(r.kana)           # カタカナ読み
 /// print(r.source_segmented)  # 分かち書き原文
@@ -242,8 +242,8 @@ impl Predictor {
         numeric_threshold: f32,
     ) -> PyResult<Self> {
         let model_file = match model {
-            "medium" => "basic_data_7_compact.mbm",
-            "large" => "basic_data_7.mbm",
+            "medium" => "braille_basic_medium.mbm",
+            "large" => "braille_basic_large.mbm",
             "small" => {
                 return Err(PyValueError::new_err(
                     "the \"small\" model was removed in 0.16.0; use \"medium\", \

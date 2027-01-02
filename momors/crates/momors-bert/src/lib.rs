@@ -24,7 +24,7 @@
 //! use momors_bert::{BertOptions, BertReader};
 //! use momors_core::{Predictor, PredictorConfig};
 //!
-//! let mut predictor: Predictor = Predictor::load(PredictorConfig::new("basic_data_7.mbm"))?;
+//! let mut predictor: Predictor = Predictor::load(PredictorConfig::new("braille_basic_large.mbm"))?;
 //! let reader = BertReader::load("work/onnx/train", &BertOptions::default())?;
 //! predictor.set_slot_reader(Box::new(reader));
 //! println!("{}", predictor.predict("株式市場が反発した。")?.kana_text());

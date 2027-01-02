@@ -1,16 +1,16 @@
-"""一字の接頭語の後のあけ・続けの注釈を、basic_raw.tsv から一覧にする。
+"""一字の接頭語の後のあけ・続けの注釈を、braille_basic_raw.tsv から一覧にする。
 
 点字の分かち書きでは、接頭語の後をあけるか続けるかが拍数で決まる（方角は接頭語の拍数で
 東 日本／西日本、「本」は後ろの語の拍数で 本 研究／本校）。注釈の揺れを見つけて揃えるための一覧。
 
-    uv run python 12_prefix_spacing.py [--raw ../../dataset/basic_raw.tsv] [--out ../../dataset/prefix_spacing_lines.tsv]
+    uv run python 12_prefix_spacing.py [--raw ../../dataset/braille_basic_raw.tsv] [--out ../../dataset/prefix_spacing_lines.tsv]
 
 対象は 全・超・非・急・旧・他・本 と、方角（東西南北）＋日本・半球。語の頭にあって、後ろに
 漢字が 2 字以上続く所だけを載せる（全身 運動・本格的は載り、全体の・本当は載らない）。
 
 列: prefix kind line split annotation context
 - kind: 接頭語の直後にあきがあれば あけ、なければ 続け
-- line: basic_raw.tsv の実際の行番号（空行・# 行も数える）
+- line: braille_basic_raw.tsv の実際の行番号（空行・# 行も数える）
 - split: 原文の SHA-256 を 10 で割った余りが 0 なら dev（01_split.py と同じ規則）
 - annotation: あけなら 接頭語＋あき＋次の漢字の並び、続けなら あきまでの漢字の並び
 - context: 分かち書きした原文の前後
@@ -99,7 +99,7 @@ def collect(raw_path: str) -> list[tuple[str, str, int, str, str, str]]:
 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("--raw", default=RAW_PATH, help="basic_raw.tsv 形式の入力")
+    ap.add_argument("--raw", default=RAW_PATH, help="braille_basic_raw.tsv 形式の入力")
     ap.add_argument("--out", default=OUT_PATH, help="一覧の出力先")
     args = ap.parse_args()
 

@@ -1,4 +1,4 @@
-"""dataset/basic_raw.tsv から、実験とクラウドの微調整が使うデータを毎回作り直す。
+"""dataset/braille_basic_raw.tsv から、実験とクラウドの微調整が使うデータを毎回作り直す。
 
 原文のハッシュで train と dev に分ける（SHA-256 を 10 で割った余りが 0 なら dev）。
 - 今ある文の振り分けは、何度作り直しても変わらない。データを足しても dev の中身は入れ替わらない
@@ -8,12 +8,12 @@
 規則は tools/llm_reading/01_split.py と同じ（過去の実験の dev とそろう）。
 
     uv run export_data                            # 学習・評価用の JSONL を作る
-    uv run export_data --w7 path/to/basic_data_7.mbm   # dev に w7 の読みと自信度も添える
+    uv run export_data --w7 path/to/braille_basic_large.mbm   # dev に w7 の読みと自信度も添える
 
 出力: work/data/
   train_full.jsonl, dev_full.jsonl  行ごとの原文とスロット（[文字, 読み, 文字種, 開始, 終了, 後ろのマスあけ]）。
                                     --w7 を付けると dev に w7 の読み（w7）と自信度（conf）を添える
-  train_raw.tsv, dev_raw.tsv        basic_raw.tsv 形式の分割。trainer に渡すと train だけの w7 を作れる
+  train_raw.tsv, dev_raw.tsv        braille_basic_raw.tsv 形式の分割。trainer に渡すと train だけの w7 を作れる
   meta.json
 
 dev の w7 比較（step7_head）には、train だけで学習した w7 が要る。全データで学習した w7 を渡すと、
@@ -31,13 +31,13 @@ from .common import WORK
 from .gold import GoldSentence, parse_gold, read_raw_lines
 
 ROOT = Path(__file__).resolve().parents[4]  # リポジトリのルート
-RAW_PATH = ROOT / "dataset" / "basic_raw.tsv"
+RAW_PATH = ROOT / "dataset" / "braille_basic_raw.tsv"
 DATA = WORK / "data"
 MODULUS = 10
 
 
 def raw_digest(path: Path = RAW_PATH) -> str:
-    """basic_raw.tsv の中身の SHA-256。
+    """braille_basic_raw.tsv の中身の SHA-256。
 
     改行コード（CRLF / LF）の違いは無視する。Windows の作業コピーと CI の checkout で同じ値になる。
     """

@@ -1,4 +1,4 @@
-"""basic_raw.tsv の注釈を、注釈どうしの食い違いから点検する（注釈の点検用）。
+"""braille_basic_raw.tsv の注釈を、注釈どうしの食い違いから点検する（注釈の点検用）。
 
 学習したモデルは学習データの誤りも覚えるので、モデルと比べるだけでは誤りを見落とす
 （step11_audit が出すのは、モデルが覚えきれなかった箇所だけ）。ここでは、同じ字・同じ並び・
@@ -6,7 +6,7 @@
 正当な読み分け・切れ続けも混じるので、人が判断する。
 
     uv run audit_raw                                   # 注釈どうしの比較だけ
-    uv run audit_raw --w7 ../../dataset/basic_data_7.mbm  # w7 のマスあけとの食い違いも出す
+    uv run audit_raw --w7 ../../dataset/braille_basic_large.mbm  # w7 のマスあけとの食い違いも出す
     uv run --with sudachipy --with sudachidict-full audit_raw --sudachi   # 品詞の並びでも比べる
 
 出力: work/audit/raw/
@@ -19,7 +19,7 @@
                          もの（学習済みの文）を渡す。合わせきれなかった＝ほかの注釈と食い違う候補
   space_pos.tsv          Sudachi の品詞の並び（を | 動詞 など）で強い多数派から外れた切れ目（--sudachi）
   space_pos_pairs.tsv    品詞の並びごとのマスあけの割合。多数派そのものの誤り（決まりの取り違え）を見る用
-行番号は basic_raw.tsv の行番号（1 始まり）。読みの列は basic_raw.tsv と同じ「/」区切り。
+行番号は braille_basic_raw.tsv の行番号（1 始まり）。読みの列は braille_basic_raw.tsv と同じ「/」区切り。
 """
 
 from __future__ import annotations
@@ -71,7 +71,7 @@ class Unit:
 
 @dataclass
 class Line:
-    no: int  # basic_raw.tsv の行番号
+    no: int  # braille_basic_raw.tsv の行番号
     text: str
     units: list[Unit]
 
@@ -111,7 +111,7 @@ def context(line: Line, start: int, end: int, mark: str = "", width: int = 10) -
 
 
 def readings(units: list[Unit], lo: int, hi: int) -> str:
-    """units[lo:hi] の読みを basic_raw.tsv と同じ「/」区切りで（マスあけは「/ /」）。"""
+    """units[lo:hi] の読みを braille_basic_raw.tsv と同じ「/」区切りで（マスあけは「/ /」）。"""
     out = []
     for u in units[max(0, lo) : hi]:
         out.append(u.reading)
@@ -490,7 +490,9 @@ def space_vs_w7(lines: list[Line], stats, w7_path: Path) -> None:
 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("--raw", type=Path, default=RAW_PATH, help="点検する basic_raw.tsv")
+    ap.add_argument(
+        "--raw", type=Path, default=RAW_PATH, help="点検する braille_basic_raw.tsv"
+    )
     ap.add_argument(
         "--w7", type=Path, help="全データで学習した w7（.mbm）。マスあけを比べる"
     )

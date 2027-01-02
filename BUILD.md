@@ -93,7 +93,7 @@ REPL です。ESP-IDF（std）上で momors-core / momors-braille をそのま�
 
 ```bash
 espflash write-bin 0x0 momors-esp32-esp32p4-v3.bin    # ブートローダ + パーティション表 + アプリ
-espflash write-bin 0x400000 basic_data_7_compact.mbm  # medium モデル（初回のみ。改版によらず共通）
+espflash write-bin 0x400000 braille_basic_medium.mbm  # medium モデル（初回のみ。改版によらず共通）
 espflash monitor                                      # 115200 bps、1 行入力すると変換結果が返る
 ```
 
@@ -115,7 +115,7 @@ espflash monitor                                      # 115200 bps、1 行入力
 ```bash
 task esp:build        # ビルド
 task esp:flash        # 書き込み
-task esp:flash-model  # dataset/basic_data_7_compact.mbm を 0x400000 に書き込む（初回のみ）
+task esp:flash-model  # dataset/braille_basic_medium.mbm を 0x400000 に書き込む（初回のみ）
 task esp:monitor      # シリアルモニタ
 task esp:image        # 配布用の結合イメージを dist/ に保存
 ```
@@ -184,7 +184,7 @@ NVDA など、SAPI 5 に対応した 64 ビットのソフトから「Momo Koyor
 読みのモデルは、`momo` コマンドと同じく環境変数 `MOMO_DATASET_DIR` のフォルダーにあるものを使います。
 そこに無いか、読み込めないときは、音声と一緒に入れたもの、インストール済みの MOMO（`C:\Program Files\Momo\data`）のものの順に探します。
 
-アクセントのモデル `accent.mba` も同じ場所から探します。無ければ Koyori-TTS Nano の推定で話します。
+アクセントのモデル `accent_basic.mba` も同じ場所から探します。無ければ Koyori-TTS Nano の推定で話します。
 `task accent:train` で作れます（CPU で5分ほど。[説明](trainer/momo-accent-train/README.md)）。リポジトリには入れていません。
 
 MOMO のインストーラで「音声 Momo Koyori」を選ぶか、上の ZIP の `install-voice.cmd` を実行すると入ります。
@@ -206,7 +206,7 @@ task sapi:uninstall   # 外す
 - 速さ 0（NVDA では 50%）が `momo-speech` の既定（1.5 倍）です。10 で約 4 倍になります。
 - モデルは medium です。変えるときは、レジストリの
   `HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Speech\Voices\Tokens\MomoKoyori` にある `ModelFile` を、
-  `basic_data_7.mbm`（large）のように書き換えます。モデルを変えた後は、読み上げソフトを起動し直してください。
+  `braille_basic_large.mbm`（large）のように書き換えます。モデルを変えた後は、読み上げソフトを起動し直してください。
 - 32 ビットのソフトでは使えません。
 
 ## バージョン番号の更新

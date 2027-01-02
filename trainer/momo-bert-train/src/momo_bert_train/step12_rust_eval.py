@@ -5,7 +5,7 @@ step9 までの一致率は BERT 単体（漢字スロットの分類だけ）�
 結果を、同じ物差し（dev の漢字スロット一致率）で w7 と並べる。
 
     uv run step12_rust_eval                                  # 既定: work/w7_train と work/onnx/train
-    uv run step12_rust_eval --w7 path/to/basic_data_7.mbm --bert work/onnx/train --bert-f32
+    uv run step12_rust_eval --w7 path/to/braille_basic_large.mbm --bert work/onnx/train --bert-f32
 
 w7 は train だけで学習したもの（work/w7_train、作り方は README）を使う。全データで学習した w7 は
 dev を学習済みで比較にならない。BERT 読みモードには feature `bert` 付きの momors_py が要る（README）。
@@ -109,7 +109,7 @@ def eval_context(predictors: dict, splits=("dev", "new")):
 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("--w7", default=str(WORK / "w7_train" / "basic_data_7.mbm"))
+    ap.add_argument("--w7", default=str(WORK / "w7_train" / "braille_basic_large.mbm"))
     ap.add_argument(
         "--bert", default=str(WORK / "onnx" / "train"), help="export_onnx の出力"
     )

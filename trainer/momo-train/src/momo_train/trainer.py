@@ -696,7 +696,7 @@ def train(
         ディレクトリの person_name_dic.tsv を自動検出）、推論時と同一の辞書マッチで
         B/I フラグ特徴量を付与して学習する。TSVの人名列（正解マーク）は使わない。
 
-    出力ファイル:
+    出力ファイル（basename は model_file。省略すると「tsvdata から拡張子を除いた名前_窓の大きさ」）:
         basename_bundle.pkl  - モデル一式（joblib）
         basename.zip         - 上記をまとめたパッケージ
         basename.mbm         - C++/Rust 向け量子化バイナリ（推論用）
@@ -972,15 +972,15 @@ def train(
     # ==========================================
     # ZIPにまとめて保存
     # ==========================================
-    # model_fileが指定されていればそれを使う。
+    # model_file が指定されていれば、その名前のまま使う（窓の番号は付けない）。
     if model_file:
         base = model_file
     else:
-        base = tsvdata.rsplit(".", 1)[0]
+        base = tsvdata.rsplit(".", 1)[0] + f"_{window}"
     bundle_name = os.path.basename(base) + "_bundle.pkl"
-    zip_path = base + f"_{window}.zip"
-    mbm_path = base + f"_{window}.mbm"
-    mbmf_path = base + f"_{window}.mbmf"
+    zip_path = base + ".zip"
+    mbm_path = base + ".mbm"
+    mbmf_path = base + ".mbmf"
 
     out_dir = os.path.dirname(zip_path)
     if out_dir:

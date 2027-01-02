@@ -1,6 +1,6 @@
 """dev の境界（マスあけ）を、train だけで学習した w7 と、読みと境界を同時学習した BERT で比べる。
 
-    uv run step14_boundary_eval                      # 既定: work/w7_train/basic_data_7.mbm と work/finetuned/train_joint
+    uv run step14_boundary_eval                      # 既定: work/w7_train/braille_basic_large.mbm と work/finetuned/train_joint
                                                      #       （work/onnx/train_joint があれば Rust の経路も）
     uv run step14_boundary_eval --bert ""            # w7 だけ
     uv run step14_boundary_eval --threshold 0.4      # BERT 単体でマスをあける確率の閾値（既定 0.5）
@@ -117,7 +117,7 @@ def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument(
         "--w7",
-        default=str(WORK / "w7_train" / "basic_data_7.mbm"),
+        default=str(WORK / "w7_train" / "braille_basic_large.mbm"),
         help="train だけで学習した w7（.mbm）",
     )
     ap.add_argument(

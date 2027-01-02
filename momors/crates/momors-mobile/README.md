@@ -8,14 +8,14 @@ API は momors-wasm / momors-pyo3 と同じ形（`Predictor` / `BrailleTranslato
 
 | ファイル | 中身 | 大きさ |
 |---|---|---|
-| `basic_data_7.mbm` | w7（標準） | 約 8.0MB |
-| `basic_data_7_compact.mbm` | w7 の読みの重みを枝刈りした小さい版 | 約 3.9MB |
+| `braille_basic_large.mbm` | w7（標準） | 約 8.0MB |
+| `braille_basic_medium.mbm` | w7 の読みの重みを枝刈りした小さい版 | 約 3.9MB |
 
 ## 使い方
 
 ```kotlin
 // Kotlin
-val predictor = Predictor(context.assets.open("basic_data_7_compact.mbm").readBytes())
+val predictor = Predictor(context.assets.open("braille_basic_medium.mbm").readBytes())
 val translator = BrailleTranslator()
 val kana = predictor.predict("吾輩は猫である").kana
 val braille = translator.translateJapanese(kana).braille
@@ -23,7 +23,7 @@ val braille = translator.translateJapanese(kana).braille
 
 ```swift
 // Swift
-let model = try Data(contentsOf: Bundle.main.url(forResource: "basic_data_7_compact", withExtension: "mbm")!)
+let model = try Data(contentsOf: Bundle.main.url(forResource: "braille_basic_medium", withExtension: "mbm")!)
 let predictor = try Predictor(mbmData: model)
 let translator = try BrailleTranslator()
 let kana = try predictor.predict(text: "吾輩は猫である").kana

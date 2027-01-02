@@ -362,13 +362,13 @@ class TestLoadSentences:
 # ------------------------------------------------------------------ #
 class TestCreateDataNameDict:
     def test_creates_name_dict(self, tmp_path):
-        raw = tmp_path / "basic_raw.tsv"
+        raw = tmp_path / "braille_basic_raw.tsv"
         raw.write_text(
             "{佐藤}さんだ。\tサ/トー/ /サ/ン/ダ/。\n"
             "{佐藤}{花子}さんだ。\tサ/トー/ /ハナ/コ/ /サ/ン/ダ/。\n",
             encoding="utf-8",
         )
-        out = tmp_path / "basic_data.tsv"
+        out = tmp_path / "braille_basic_data.tsv"
         create_data(str(raw), str(out))
 
         tsv = out.read_text(encoding="utf-8")
@@ -384,9 +384,9 @@ class TestCreateDataNameDict:
         assert "花子\tハナ/コ\t1" in content
 
     def test_no_marks_no_dict_file(self, tmp_path):
-        raw = tmp_path / "basic_raw.tsv"
+        raw = tmp_path / "braille_basic_raw.tsv"
         raw.write_text("東京だ。\tトー/キョー/ダ/。\n", encoding="utf-8")
-        out = tmp_path / "basic_data.tsv"
+        out = tmp_path / "braille_basic_data.tsv"
         create_data(str(raw), str(out))
         assert not (tmp_path / "person_name_dic.tsv").exists()
 
@@ -422,12 +422,12 @@ class TestTokenizeBracketSentences:
 
 class TestCreateDataBracketTokenize:
     def test_aside_content_written_as_separate_block(self, tmp_path):
-        raw = tmp_path / "basic_raw.tsv"
+        raw = tmp_path / "braille_basic_raw.tsv"
         raw.write_text(
             "東京（首都）です。\tトー/キョー/（/シュ/ト/）/デ/ス/。\n",
             encoding="utf-8",
         )
-        out = tmp_path / "basic_data.tsv"
+        out = tmp_path / "braille_basic_data.tsv"
         create_data(str(raw), str(out))
 
         sentences = _load_sentences(str(out))
@@ -473,25 +473,33 @@ _TINY_RAW = (
 )
 
 
-def _train_tiny(tmp_path, window, **kw):
+def _train_tiny(tmp_path, window, model_file=None, **kw):
     """小さな学習データで学習し、(version_info, bundle) を返す。"""
-    raw = tmp_path / "basic_raw.tsv"
+    raw = tmp_path / "braille_basic_raw.tsv"
     raw.write_text("\n".join(_TINY_RAW) + "\n", encoding="utf-8")
-    data = tmp_path / "basic_data.tsv"
+    data = tmp_path / "braille_basic_data.tsv"
     create_data(str(raw), str(data))
     train(
         tsvdata=str(data),
-        model_file=None,
+        model_file=model_file,
         window=window,
         n_jobs=1,
         boundary_n_estimators=2,
         boundary_num_leaves=4,
         **kw,
     )
-    with zipfile.ZipFile(tmp_path / f"basic_data_{window}.zip") as zf:
+    base = model_file or str(tmp_path / f"braille_basic_data_{window}")
+    with zipfile.ZipFile(base + ".zip") as zf:
         info = json.loads(zf.read("version_info.json"))
         bundle = joblib.load(io.BytesIO(zf.read(info["model_bundle"])))
     return info, bundle
+
+
+def test_model_file_is_used_as_is(tmp_path):
+    """--model の名前には、窓の番号を付けない。"""
+    _train_tiny(tmp_path, 7, model_file=str(tmp_path / "braille_basic_large"))
+    made = {p.name for p in tmp_path.glob("braille_basic_*") if p.suffix != ".tsv"}
+    assert made == {f"braille_basic_large{e}" for e in (".zip", ".mbm", ".mbmf")}
 
 
 class TestTrainReadC:
@@ -533,7 +541,7 @@ class TestTrainReadTol:
 class TestTrainBoundaryBinSample:
     def test_all_rows_when_omitted(self, tmp_path):
         info, _ = _train_tiny(tmp_path, 4)
-        lines = (tmp_path / "basic_data.tsv").read_text(encoding="utf-8").splitlines()
+        lines = (tmp_path / "braille_basic_data.tsv").read_text(encoding="utf-8").splitlines()
         n_rows = sum(1 for ln in lines if ln.strip() and not ln.startswith("#"))
         assert info["boundary_bin_sample"] == n_rows
 

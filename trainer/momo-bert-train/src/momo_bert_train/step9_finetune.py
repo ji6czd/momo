@@ -16,7 +16,7 @@ step10_infer.py が手元の CPU で読み込める。
   labels.json   読みのラベル表
   cands.json    文字 → 読み候補（ラベル番号）の辞書
   meta.json     学習の設定と dev の一致率（--boundary では境界の誤りの数と F1 も。dev の行全体と、
-                dev から決まった作り方で切り出した断片の両方）、学習データの meta（basic_raw.tsv のハッシュ）
+                dev から決まった作り方で切り出した断片の両方）、学習データの meta（braille_basic_raw.tsv のハッシュ）
 
 名前の既定は train / full。--boundary を付けると train_joint / full_joint、さらに --fragments を
 付けると train_joint_frag_unit / full_joint_frag_unit（--fragment-cut free では train_joint_frag / full_joint_frag）。
@@ -419,7 +419,7 @@ def main() -> None:
                 h = json.loads(line)
                 by_epoch[h["epoch"]] = h
         meta["history"] = [by_epoch[e] for e in sorted(by_epoch)]
-    # どの basic_raw.tsv から作ったかを残す（export_data が書いた meta。古いキットには無い）
+    # どの braille_basic_raw.tsv から作ったかを残す（export_data が書いた meta。古いキットには無い）
     data_meta = DATA / "meta.json"
     if data_meta.exists():
         meta["data"] = json.loads(data_meta.read_text(encoding="utf-8"))

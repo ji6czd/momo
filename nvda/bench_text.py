@@ -1,15 +1,15 @@
 """ベンチマーク（bench_*.py）が点訳させる日本語の文を読む。
 
-既定は dataset/basic_raw.tsv の第 1 列（原文）。リポジトリに入っているので、どこでも同じ文で測れる。
+既定は dataset/braille_basic_raw.tsv の第 1 列（原文）。リポジトリに入っているので、どこでも同じ文で測れる。
 第 1 列が原文の TSV か、1 行 1 文のテキストなら、ほかのファイルも渡せる。
 """
 
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-DEFAULT_SENTENCES = ROOT / "dataset" / "basic_raw.tsv"
+DEFAULT_SENTENCES = ROOT / "dataset" / "braille_basic_raw.tsv"
 
-# basic_raw.tsv の原文に付いた注釈の印（人名の {} と、まとまりの []）。
+# braille_basic_raw.tsv の原文に付いた注釈の印（人名の {} と、まとまりの []）。
 # eval/compare_models.py の strip_marks と同じ。
 ANNOTATION_MARKS = str.maketrans("", "", "{}[]")
 

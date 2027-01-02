@@ -7,7 +7,7 @@
 規約の揺れは、w7 でも LLM でも「かなの各文字が原文のどこに当たるか」の誤りとして
 学習されてしまうため、拡充の前に潰しておきたい。
 
-    uv run python 04_split_audit.py [--raw dataset/basic_raw.tsv]
+    uv run python 04_split_audit.py [--raw dataset/braille_basic_raw.tsv]
 
 出力: work/split_audit.tsv（表層・連結読み・分け方ごとの件数・例の行番号）
 """

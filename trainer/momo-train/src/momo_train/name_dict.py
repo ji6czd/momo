@@ -19,7 +19,7 @@ NAME_FLAG_BEGIN = "B"  # 人名スパンの先頭
 NAME_FLAG_INSIDE = "I"  # 人名スパンの継続
 NAME_FLAG_OUT = "O"  # 人名スパン外
 
-# デフォルトの人名辞書ファイル名（basic_data.tsv と同じディレクトリに置く）
+# デフォルトの人名辞書ファイル名（braille_basic_data.tsv と同じディレクトリに置く）
 NAME_DICT_FILENAME = "person_name_dic.tsv"
 
 # 辞書エントリ: (表層形, ユニット別読み or None)

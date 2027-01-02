@@ -4,7 +4,7 @@
 
 インストール済みの NVDA の library.zip から libkuraji（とその MeCab の包み）をそのまま読み込み、
 louisHelper から呼ばれるのと同じ translator2.translate を測る。momo は組み立て済みアドオンの engine。
-日本語は dataset/basic_raw.tsv の第 1 列（原文）の、漢字を含む行から等間隔に --lines 行を取る
+日本語は dataset/braille_basic_raw.tsv の第 1 列（原文）の、漢字を含む行から等間隔に --lines 行を取る
 （0 なら全部。読み方は bench_text.py）。これを 1 行ずつ、またはつなげて長い 1 行にして点訳する。
 --sentences で別の TSV（第 1 列が原文）やテキストも渡せる。
 先に `task nvda` でアドオンを組み立てておくこと（日本語版 NVDA 2026.1 以降が入っていれば動く）。

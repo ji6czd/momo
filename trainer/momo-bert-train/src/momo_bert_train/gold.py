@@ -1,4 +1,4 @@
-"""basic_raw.tsv の1行を、学習データと同じ行（スロット）に展開する。
+"""braille_basic_raw.tsv の1行を、学習データと同じ行（スロット）に展開する。
 
 momo_train の process_line_to_tsv を使う。tools/llm_reading/_common.py の parse_gold と同じ規則で、
 スロットは学習データの1行に当たる。漢字は1文字ずつ、拗音は「きょ」で1つ、[今日] の「日」は
@@ -20,7 +20,7 @@ _GROUP_RE = re.compile(r"\[(.*?)\]")  # get_units() と同じ [...] 記法
 
 
 def read_raw_lines(path: str) -> list[str]:
-    """basic_raw.tsv 形式のファイルから、空行と # 行を除いた行を返す。"""
+    """braille_basic_raw.tsv 形式のファイルから、空行と # 行を除いた行を返す。"""
     with open(path, encoding="utf-8") as f:
         return [
             line.rstrip("\n") for line in f if line.strip() and not line.startswith("#")
@@ -61,7 +61,7 @@ class Slot:
 
 @dataclass
 class GoldSentence:
-    raw: str  # basic_raw.tsv の行そのもの
+    raw: str  # braille_basic_raw.tsv の行そのもの
     text: str  # 推論に渡す原文
     slots: list[Slot]
 

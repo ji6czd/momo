@@ -5,7 +5,7 @@
 速さだけを直したとき、直す前と後の momors_py で書き出して `cmp` で比べ、結果が変わらないことを
 確かめる（2026-12-15、momors-braille の 2 乗の解消で使った。24,954 行と 65,536 字の行で一致）。
 直す前の momors_py は、組み立て済みアドオンの _lib/momors_py を別の場所へ写しておく。
-日本語は dataset/basic_raw.tsv の原文、英語はリポジトリの文書の行を使い、英語の表 2 種と
+日本語は dataset/braille_basic_raw.tsv の原文、英語はリポジトリの文書の行を使い、英語の表 2 種と
 「日本語として点訳」（外字符・外国語引用符）を通す。
 """
 
@@ -32,7 +32,11 @@ def main() -> None:
     if Path(momors_py.__file__).parent.parent != lib_dir:
         sys.exit(f"別の momors_py を読み込んだ: {momors_py.__file__}")
 
-    raw = (ROOT / "dataset" / "basic_raw.tsv").read_text(encoding="utf-8").splitlines()
+    raw = (
+        (ROOT / "dataset" / "braille_basic_raw.tsv")
+        .read_text(encoding="utf-8")
+        .splitlines()
+    )
     jp = [line.split("\t", 1)[0] for line in raw if line.strip()]
     en = []
     for name in ENGLISH_SOURCES:

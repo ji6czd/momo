@@ -14,12 +14,12 @@ tasks:
   createdata:
     desc: Create training data from raw TSV
     cmds:
-      - uv run trainer createdata --raw '{{.DATASET_DIR}}/basic_raw.tsv'
-      - uv run makedic {{.DATASET_DIR}}/basic_data.tsv {{.DATASET_DIR}}/single_character_dic.tsv
+      - uv run trainer createdata --raw '{{.DATASET_DIR}}/braille_basic_raw.tsv'
+      - uv run makedic {{.DATASET_DIR}}/braille_basic_data.tsv {{.DATASET_DIR}}/single_character_dic.tsv
 
   # 配布するモデルは 2 つ（2026-12-15 に w5、2027-01-02 に small＝w4 をやめた）:
-  #   large  basic_data_7.mbm          w7（遠い文脈は漢字だけ）
-  #   medium basic_data_7_compact.mbm  同じ w7 の読みの重みを 0.03 で枝刈りした小さい版（学習はしない）
+  #   large  braille_basic_large.mbm          w7（遠い文脈は漢字だけ）
+  #   medium braille_basic_medium.mbm  同じ w7 の読みの重みを 0.03 で枝刈りした小さい版（学習はしない）
   # small をやめたのは、medium のほうが小さく正確で、ESP32-P4 でも速いため。w4 は学習にも
   # large より時間がかかった。trainer train --window 4 で今でも作れる。
   # 境界モデル（GBDT）の区切りは、trainer の既定で全行から作る（2026-12-15。抜き取りだと
@@ -32,8 +32,8 @@ tasks:
     desc: Train the model (Python)
     deps: [createdata]
     cmds:
-      - uv run trainer train --tsv '{{.DATASET_DIR}}/basic_data.tsv' --name-dict '{{.DATASET_DIR}}/person_name_dic.tsv' --window 7 --jobs {{.JOBS}} --boundary-n-estimators 200 --far-context kanji --fragment-weight 0.25
-      - uv run python -m momo_train.exporter '{{.DATASET_DIR}}/basic_data_7.zip' '{{.DATASET_DIR}}/basic_data_7_compact.mbm' --prune-threshold 0.03
+      - uv run trainer train --tsv '{{.DATASET_DIR}}/braille_basic_data.tsv' --model '{{.DATASET_DIR}}/braille_basic_large' --name-dict '{{.DATASET_DIR}}/person_name_dic.tsv' --window 7 --jobs {{.JOBS}} --boundary-n-estimators 200 --far-context kanji --fragment-weight 0.25
+      - uv run python -m momo_train.exporter '{{.DATASET_DIR}}/braille_basic_large.zip' '{{.DATASET_DIR}}/braille_basic_medium.mbm' --prune-threshold 0.03
 
   test:
     desc: Run Python tests

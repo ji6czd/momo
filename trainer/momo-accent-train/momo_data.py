@@ -1,4 +1,4 @@
-"""basic_raw.tsv の注釈を、読み上げの拍の並びにする。
+"""braille_basic_raw.tsv の注釈を、読み上げの拍の並びにする。
 
 数字・記号・英字の読みは `momors-speech` に任せる（`cargo run --example morae`）。
 推論と同じ処理を通すので、学習と推論で拍がずれない。
@@ -17,7 +17,7 @@ from momo_train.name_dict import parse_name_marks
 from momo_train.trainer import process_line_to_tsv
 
 ROOT = Path(__file__).resolve().parents[2]
-ACCENTS = ROOT / "dataset/accent_raw.tsv"
+ACCENTS = ROOT / "dataset/accent_basic_raw.tsv"
 BREATH = {"Bracket", "Symbol", "Comma", "Sentence", "Question"}
 NUMERALS = {"KANJI", "JAPANESE_NUMERIC"}  # 「二十三」の 十 など、読まない位取りの字
 ENDS = {"Sentence", "Question"}
@@ -87,9 +87,9 @@ def utterances(words: list[Word]) -> list[tuple[int, list[Word]]]:
 
 
 def load(
-    raw: Path = ROOT / "dataset/basic_raw.tsv", accent: Path | None = None
+    raw: Path = ROOT / "dataset/braille_basic_raw.tsv", accent: Path | None = None
 ) -> list[tuple[str, list[Word]]]:
-    """basic_raw.tsv の注釈どおりの読み。`accent`（.mba）を渡すと、Rust で計算した点数も付ける。"""
+    """braille_basic_raw.tsv の注釈どおりの読み。`accent`（.mba）を渡すと、Rust で計算した点数も付ける。"""
     lines = [x for x in raw.read_text(encoding="utf-8").splitlines() if x.strip() and x[0] != "#"]
     data = [annotation(line) for line in lines]
     extra = ["-", str(accent.resolve())] if accent else []
@@ -97,13 +97,13 @@ def load(
     return [(t, w) for (t, *_), w in zip(data, words)]
 
 
-def predict(texts: list[str], model: Path = ROOT / "dataset/basic_data_7.mbm") -> list[list[Word]]:
+def predict(texts: list[str], model: Path = ROOT / "dataset/braille_basic_large.mbm") -> list[list[Word]]:
     """momo が推定した読み。"""
     return morae(texts, str(model))
 
 
 def load_accents() -> dict[str, tuple[int, str]]:
-    """アクセントのマスター（accent_raw.tsv）。原文 → (行番号, アクセント)。"""
+    """アクセントのマスター（accent_basic_raw.tsv）。原文 → (行番号, アクセント)。"""
     out: dict[str, tuple[int, str]] = {}
     for number, line in enumerate(ACCENTS.read_text(encoding="utf-8").splitlines(), 1):
         if not line.strip() or line[0] == "#":

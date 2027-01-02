@@ -168,7 +168,7 @@ def main() -> None:
     args = ap.parse_args()
 
     torch.set_num_threads(os.cpu_count() or 4)
-    w7 = momors_py.Predictor(os.path.join(FRAC100, "basic_data_7.mbm"))
+    w7 = momors_py.Predictor(os.path.join(FRAC100, "braille_basic_large.mbm"))
     dic = load_dict_ordered(os.path.join(FRAC100, "single_character_dic.tsv"))
     t0 = time.time()
     lm = LM(args.model)

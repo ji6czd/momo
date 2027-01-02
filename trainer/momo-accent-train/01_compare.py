@@ -64,7 +64,7 @@ def main() -> None:
     ap.add_argument("--jsut", type=Path, default=Path("D:/ThirdParty/jsut-label"))
     ap.add_argument("--mecari", default="D:/ThirdParty/mecari-runtime")
     ap.add_argument("--exe", default=str(ROOT / "momors/target/release/momo-speech.exe"))
-    ap.add_argument("--model", default=str(ROOT / "dataset/basic_data_7.mbm"))
+    ap.add_argument("--model", default=str(ROOT / "dataset/braille_basic_large.mbm"))
     ap.add_argument("--examples", type=int, default=0, help="食い違いの例を表示する数")
     args = ap.parse_args()
     args.work.mkdir(parents=True, exist_ok=True)

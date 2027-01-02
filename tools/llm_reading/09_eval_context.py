@@ -35,14 +35,14 @@ CUES（決め手の所在）
     none        文脈では決まらない（点訳者が調べる）。解けない問題として別に数える
 
 SPLITS（学習データとの関係）
-    dev    basic_raw.tsv の dev（原文ハッシュ mod 10 == 0）の文。実験用モデルの学習に入っていない
-    train  basic_raw.tsv の dev 以外の文。momo の学習に使われている（LLM の素の評価にだけ使える）
-    new    評価のために新しく書いた文。basic_raw.tsv にも学習データにも入れない
-           （評価に使い終えて学習に回すときは、行を消して basic_raw.tsv に移す）
+    dev    braille_basic_raw.tsv の dev（原文ハッシュ mod 10 == 0）の文。実験用モデルの学習に入っていない
+    train  braille_basic_raw.tsv の dev 以外の文。momo の学習に使われている（LLM の素の評価にだけ使える）
+    new    評価のために新しく書いた文。braille_basic_raw.tsv にも学習データにも入れない
+           （評価に使い終えて学習に回すときは、行を消して braille_basic_raw.tsv に移す）
 
 使い方:
 
-    uv run python 09_eval_context.py bootstrap   # 今の basic_raw.tsv から初期データを作る（上書きしない）
+    uv run python 09_eval_context.py bootstrap   # 今の braille_basic_raw.tsv から初期データを作る（上書きしない）
     uv run python 09_eval_context.py check       # 形式と整合を検査し、件数をまとめる
 
 bootstrap は一度だけ使う。人が手を入れた後に作り直さないよう、既存のファイルがあれば止まる。
@@ -252,7 +252,7 @@ def bootstrap() -> None:
             "# 読み分けの評価データ。形式は tools/llm_reading/09_eval_context.py の冒頭を参照。\n"
         )
         f.write(
-            "# bootstrap で basic_raw.tsv から取り出した初期データ。kind は自動判定なので見直す。cue は未判定（空欄）。\n"
+            "# bootstrap で braille_basic_raw.tsv から取り出した初期データ。kind は自動判定なので見直す。cue は未判定（空欄）。\n"
         )
         f.write("\t".join(COLUMNS) + "\n")
         for r in rows:
@@ -309,11 +309,11 @@ def check() -> None:
         in_raw = any(r["text"] in t for t in raw_texts)
         if r["split"] == "new" and in_raw:
             problems.append(
-                f"{rid}: split が new なのに text が basic_raw.tsv にある（評価と学習が混ざる）"
+                f"{rid}: split が new なのに text が braille_basic_raw.tsv にある（評価と学習が混ざる）"
             )
         if r["split"] in ("dev", "train") and not in_raw:
             problems.append(
-                f"{rid}: split が {r['split']} なのに text が basic_raw.tsv にない"
+                f"{rid}: split が {r['split']} なのに text が braille_basic_raw.tsv にない"
             )
         by_word[r["word"]].add(r["expected"])
     for word, readings in sorted(by_word.items()):

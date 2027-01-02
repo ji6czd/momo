@@ -26,7 +26,7 @@
     </None>
     <!-- 漢字かな交じり文の取り込みに使う点字変換モデル。
          単一文字辞書と人名辞書は .mbm の中に、点字テーブルは momors_ffi.dll の中に入っている。 -->
-    <None Include="..\dataset\basic_data_7.mbm" Condition="Exists('..\dataset\basic_data_7.mbm')">
+    <None Include="..\dataset\braille_basic_large.mbm" Condition="Exists('..\dataset\braille_basic_large.mbm')">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </None>
   </ItemGroup>

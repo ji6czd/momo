@@ -30,8 +30,8 @@ WHEEL_MEMBER = re.compile(r"^momors_py/(__init__\.py|momors_py\.pyd|[^/]+\.mbm)$
 REQUIRED = {
     "momors_py/__init__.py",
     "momors_py/momors_py.pyd",
-    "momors_py/basic_data_7_compact.mbm",
-    "momors_py/basic_data_7.mbm",
+    "momors_py/braille_basic_medium.mbm",
+    "momors_py/braille_basic_large.mbm",
 }
 
 

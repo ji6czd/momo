@@ -218,7 +218,7 @@
                             <RegistryValue Root='HKLM' Type='string' Key='SOFTWARE\Microsoft\Speech\Voices\Tokens\MomoKoyori' Value='Momo Koyori - Japanese'/>
                             <RegistryValue Root='HKLM' Type='string' Key='SOFTWARE\Microsoft\Speech\Voices\Tokens\MomoKoyori' Name='411' Value='Momo Koyori - 日本語'/>
                             <RegistryValue Root='HKLM' Type='string' Key='SOFTWARE\Microsoft\Speech\Voices\Tokens\MomoKoyori' Name='CLSID' Value='{7C5A3B1E-92D4-4F0B-A6C8-3E1D5F7B9A24}'/>
-                            <RegistryValue Root='HKLM' Type='string' Key='SOFTWARE\Microsoft\Speech\Voices\Tokens\MomoKoyori' Name='ModelFile' Value='basic_data_7_compact.mbm'/>
+                            <RegistryValue Root='HKLM' Type='string' Key='SOFTWARE\Microsoft\Speech\Voices\Tokens\MomoKoyori' Name='ModelFile' Value='braille_basic_medium.mbm'/>
                             <RegistryValue Root='HKLM' Type='string' Key='SOFTWARE\Microsoft\Speech\Voices\Tokens\MomoKoyori\Attributes' Name='Name' Value='Momo Koyori'/>
                             <RegistryValue Root='HKLM' Type='string' Key='SOFTWARE\Microsoft\Speech\Voices\Tokens\MomoKoyori\Attributes' Name='Vendor' Value='Momo'/>
                             <RegistryValue Root='HKLM' Type='string' Key='SOFTWARE\Microsoft\Speech\Voices\Tokens\MomoKoyori\Attributes' Name='Language' Value='411'/>
@@ -337,21 +337,23 @@
                     <Directory Id='Data' Name='data'>
                         <!-- 学習済みモデルと変換テーブル -->
                         <Component Id='DataFiles' Guid='F6FAD1D0-6CFD-49B9-AAFE-84705CF0BFC4'>
-                            <File Id='model7compact' Name='basic_data_7_compact.mbm' DiskId='1'
-                                  Source='$(var.StageDir)\data\basic_data_7_compact.mbm' KeyPath='yes'/>
-                            <File Id='model7' Name='basic_data_7.mbm' DiskId='1'
-                                  Source='$(var.StageDir)\data\basic_data_7.mbm'/>
-                            <!-- 前の版が入れていたもの（_5 は 0.14.0 まで、_4 は 0.15.1 まで） -->
+                            <File Id='model7compact' Name='braille_basic_medium.mbm' DiskId='1'
+                                  Source='$(var.StageDir)\data\braille_basic_medium.mbm' KeyPath='yes'/>
+                            <File Id='model7' Name='braille_basic_large.mbm' DiskId='1'
+                                  Source='$(var.StageDir)\data\braille_basic_large.mbm'/>
+                            <!-- 前の版が入れていたもの（_5 は 0.14.0 まで、ほかは 0.15.1 まで） -->
                             <RemoveFile Id='RemoveModel5' Name='basic_data_5.mbm' On='install'/>
                             <RemoveFile Id='RemoveModel4' Name='basic_data_4.mbm' On='install'/>
+                            <RemoveFile Id='RemoveModel7' Name='basic_data_7.mbm' On='install'/>
+                            <RemoveFile Id='RemoveModel7Compact' Name='basic_data_7_compact.mbm' On='install'/>
                             <!-- 単一漢字辞書は .mbm に同梱されるため配布しない
                                  （single-dict オプションの明示指定で上書きは可能）。 -->
                             <!-- 人名辞書。読み・フラグは .mbm に同梱済みのため配布しない。 -->
                         </Component>
                         <!-- 音声「Momo Koyori」のアクセントのモデル -->
                         <Component Id='AccentModel' Guid='D6205F9B-84E1-4C7D-A3B0-59C8E17F4A62'>
-                            <File Id='accentModel' Name='accent.mba' DiskId='1'
-                                  Source='$(var.StageDir)\data\accent.mba' KeyPath='yes'/>
+                            <File Id='accentModel' Name='accent_basic.mba' DiskId='1'
+                                  Source='$(var.StageDir)\data\accent_basic.mba' KeyPath='yes'/>
                         </Component>
                         <!-- MOMO_DATASET_DIR 環境変数 -->
                         <Component Id='DatasetEnv'

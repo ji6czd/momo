@@ -4,7 +4,7 @@
 
 NVDA は読みの単位（行か段落）をまるごと点訳するので、折り返しのないエディットでは
 何万字の行が来る。momo（組み立て済みアドオンの engine）と、NVDA に入っている liblouis の
-漢点字・UEB 2級を同じ長さで測る。日本語は dataset/basic_raw.tsv の第 1 列（原文）の、漢字を含む
+漢点字・UEB 2級を同じ長さで測る。日本語は dataset/braille_basic_raw.tsv の第 1 列（原文）の、漢字を含む
 行をつなげて使う（読み方は bench_text.py。--sentences で別のファイルも渡せる）。
 先に `task nvda` でアドオンを組み立てておくこと。
 """

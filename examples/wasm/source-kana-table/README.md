@@ -32,7 +32,7 @@ pnpm start 吾輩は猫である  # 引数の文字列を変換
 pnpm check                 # 型検査（tsc）
 ```
 
-既定では `dist/sdk/wasm/data/basic_data_7.mbm` を読みます。別のモデルを使うときは環境変数 `MOMO_MODEL` に `.mbm` のパスを指定します。
+既定では `dist/sdk/wasm/data/braille_basic_large.mbm` を読みます。別のモデルを使うときは環境変数 `MOMO_MODEL` に `.mbm` のパスを指定します。
 
 出力例:
 

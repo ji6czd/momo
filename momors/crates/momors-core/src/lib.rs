@@ -8,7 +8,7 @@
 //! use momors_core::{Predictor, PredictorConfig};
 //!
 //! # fn main() -> momors_core::Result<()> {
-//! let config = PredictorConfig::new("basic_data.mbm");
+//! let config = PredictorConfig::new("braille_basic_large.mbm");
 //!
 //! let predictor: Predictor = Predictor::load(config)?;
 //!

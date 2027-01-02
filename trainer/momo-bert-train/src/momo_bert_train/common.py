@@ -1,6 +1,6 @@
 """実験の共通部分: データと出力の場所、encoder_core の取り込み。
 
-データは export_data.py が dataset/basic_raw.tsv から作り直す work/data/（train_full.jsonl、
+データは export_data.py が dataset/braille_basic_raw.tsv から作り直す work/data/（train_full.jsonl、
 dev_full.jsonl）。クラウドのキット（make_kit.py）にも同じ場所に入るので、手元でもクラウドでも
 同じパスで読める。
 """

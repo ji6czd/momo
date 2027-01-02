@@ -79,7 +79,7 @@ tasks:
     desc: Build WebAssembly bindings and copy model for VS Code extension
     vars:
       WASM_OUT: "{{.ROOT_DIR}}/vscode-momo/wasm"
-      MODEL_SRC: "{{.ROOT_DIR}}/dataset/basic_data_7.mbm"
+      MODEL_SRC: "{{.ROOT_DIR}}/dataset/braille_basic_large.mbm"
       MODEL_DST: "{{.ROOT_DIR}}/vscode-momo/resources/model.mbm"
     sources:
       - momors/crates/momors-wasm/src/**/*.rs
@@ -141,9 +141,9 @@ tasks:
       - espflash flash {{if .PORT}}-p {{.PORT}}{{end}} --flash-size 16mb --flash-mode qio --flash-freq 80mhz --min-chip-rev {{.ESP_MIN_CHIP_REV}} --bootloader "{{.BOOTLOADER}}" --partition-table partitions.csv "{{.ELF}}"
 
   esp:flash-model:
-    desc: Write the compact window=7 model (basic_data_7_compact.mbm) into the "model" partition (offset 0x400000)
+    desc: Write the compact window=7 model (braille_basic_medium.mbm) into the "model" partition (offset 0x400000)
     vars:
-      MODEL: "{{.ROOT_DIR}}/dataset/basic_data_7_compact.mbm"
+      MODEL: "{{.ROOT_DIR}}/dataset/braille_basic_medium.mbm"
     cmds:
       - espflash write-bin {{if .PORT}}-p {{.PORT}}{{end}} 0x400000 "{{.MODEL}}"
 
@@ -194,13 +194,13 @@ tasks:
 
   accent:draft:
     # 今ある行は書き換えない。Mecari が要るので、手元でだけ動かす（trainer/momo-accent-train/README.md）。
-    desc: Check dataset/accent_raw.tsv and append accent drafts for new sentences (needs Mecari)
+    desc: Check dataset/accent_basic_raw.tsv and append accent drafts for new sentences (needs Mecari)
     deps: [rust:gen_tables]
     cmds:
       - uv run -p 3.13 --locked --project trainer/momo-accent-train python trainer/momo-accent-train/02_draft.py {{.CLI_ARGS}}
 
   accent:train:
-    desc: Train the accent model used by momors-speech (dataset/accent.mba, CPU only)
+    desc: Train the accent model used by momors-speech (dataset/accent_basic.mba, CPU only)
     deps: [rust:gen_tables]
     cmds:
       - uv run -p 3.13 --locked --project trainer/momo-accent-train python trainer/momo-accent-train/03_train.py {{.CLI_ARGS}}
@@ -299,8 +299,8 @@ tasks:
         platforms: [linux]
       - cmd: cp "{{.RELEASE}}/libmomors_ffi.dylib"          "{{.OUT}}/lib/"
         platforms: [darwin]
-      - cp "{{.DATA}}/basic_data_7_compact.mbm"             "{{.OUT}}/data/"
-      - cp "{{.DATA}}/basic_data_7.mbm"                     "{{.OUT}}/data/"
+      - cp "{{.DATA}}/braille_basic_medium.mbm"             "{{.OUT}}/data/"
+      - cp "{{.DATA}}/braille_basic_large.mbm"                     "{{.OUT}}/data/"
       - cp "{{.ROOT_DIR}}/examples/cxx/main.cpp"            "{{.OUT}}/examples/"
       - cp "{{.ROOT_DIR}}/examples/cxx/CMakeLists.txt"      "{{.OUT}}/examples/"
 
@@ -339,8 +339,8 @@ tasks:
         platforms: [linux]
       - cmd: cp "{{.RELEASE}}/libmomors_ffi.dylib"          "{{.OUT}}/bin/"
         platforms: [darwin]
-      - cp "{{.DATA}}/basic_data_7_compact.mbm"             "{{.OUT}}/data/"
-      - cp "{{.DATA}}/basic_data_7.mbm"                     "{{.OUT}}/data/"
+      - cp "{{.DATA}}/braille_basic_medium.mbm"             "{{.OUT}}/data/"
+      - cp "{{.DATA}}/braille_basic_large.mbm"                     "{{.OUT}}/data/"
 
   sdk:zip:csharp:
     desc: Create C# SDK ZIP archive to dist/
@@ -370,8 +370,8 @@ tasks:
       - rm -rf "{{.OUT}}"
       - mkdir -p "{{.OUT}}/data"
       - wasm-pack build momors/crates/momors-wasm --target web --out-dir "{{.OUT}}/pkg"
-      - cp "{{.DATA}}/basic_data_7_compact.mbm" "{{.OUT}}/data/"
-      - cp "{{.DATA}}/basic_data_7.mbm" "{{.OUT}}/data/"
+      - cp "{{.DATA}}/braille_basic_medium.mbm" "{{.OUT}}/data/"
+      - cp "{{.DATA}}/braille_basic_large.mbm" "{{.OUT}}/data/"
 
   sdk:zip:wasm:
     desc: Create WebAssembly SDK ZIP archive to dist/
@@ -402,8 +402,8 @@ tasks:
       - mkdir -p "{{.OUT}}/assets"
       - cd momors && cargo ndk -t arm64-v8a -t x86_64 -o "{{.OUT}}/jniLibs" build --release -p momors-mobile
       - cd momors && cargo build -p momors-mobile && cargo run -q -p momors-mobile --bin uniffi-bindgen -- generate --library target/debug/momors_mobile.dll --language kotlin --out-dir "{{.OUT}}/kotlin"
-      - cp "{{.DATA}}/basic_data_7_compact.mbm" "{{.OUT}}/assets/"
-      - cp "{{.DATA}}/basic_data_7.mbm" "{{.OUT}}/assets/"
+      - cp "{{.DATA}}/braille_basic_medium.mbm" "{{.OUT}}/assets/"
+      - cp "{{.DATA}}/braille_basic_large.mbm" "{{.OUT}}/assets/"
 
   sdk:ios:
     desc: Build iOS XCFramework (Swift bindings) to dist/sdk/ios/ (macOS + Xcode only)
@@ -418,8 +418,8 @@ tasks:
       - cp "{{.OUT}}/swift/momors_mobileFFI.h" "{{.OUT}}/headers/"
       - cp "{{.OUT}}/swift/momors_mobileFFI.modulemap" "{{.OUT}}/headers/module.modulemap"
       - xcodebuild -create-xcframework -library momors/target/aarch64-apple-ios/release/libmomors_mobile.a -headers "{{.OUT}}/headers" -library momors/target/aarch64-apple-ios-sim/release/libmomors_mobile.a -headers "{{.OUT}}/headers" -output "{{.OUT}}/MomorsMobile.xcframework"
-      - cp "{{.DATA}}/basic_data_7_compact.mbm" "{{.OUT}}/resources/"
-      - cp "{{.DATA}}/basic_data_7.mbm" "{{.OUT}}/resources/"
+      - cp "{{.DATA}}/braille_basic_medium.mbm" "{{.OUT}}/resources/"
+      - cp "{{.DATA}}/braille_basic_large.mbm" "{{.OUT}}/resources/"
 
   sdk:zip:android:
     desc: Create Android SDK ZIP archive to dist/
@@ -487,18 +487,18 @@ tasks:
       LIC_SRC: "{{.ROOT_DIR}}/momors/crates/momors-bert/licenses"
       LIC_DST: "{{.ROOT_DIR}}/momors/crates/momors-pyo3/licenses"
     sources:
-      - "{{.SRC}}/basic_data_7_compact.mbm"
-      - "{{.SRC}}/basic_data_7.mbm"
+      - "{{.SRC}}/braille_basic_medium.mbm"
+      - "{{.SRC}}/braille_basic_large.mbm"
       - "{{.LIC_SRC}}/*.txt"
     generates:
-      - "{{.DST}}/basic_data_7_compact.mbm"
-      - "{{.DST}}/basic_data_7.mbm"
+      - "{{.DST}}/braille_basic_medium.mbm"
+      - "{{.DST}}/braille_basic_large.mbm"
       - "{{.LIC_DST}}/*.txt"
     cmds:
-      # 0.15 まで同梱していた small。残っていると wheel に入ってしまう
-      - rm -f "{{.DST}}/basic_data_4.mbm"
-      - cp "{{.SRC}}/basic_data_7_compact.mbm" "{{.DST}}/"
-      - cp "{{.SRC}}/basic_data_7.mbm" "{{.DST}}/"
+      # 0.15 までの名前のモデル。残っていると wheel に入ってしまう
+      - rm -f "{{.DST}}"/basic_data_*.mbm
+      - cp "{{.SRC}}/braille_basic_medium.mbm" "{{.DST}}/"
+      - cp "{{.SRC}}/braille_basic_large.mbm" "{{.DST}}/"
       - mkdir -p "{{.LIC_DST}}"
       - cp "{{.LIC_SRC}}"/*.txt "{{.LIC_DST}}/"
 
@@ -549,8 +549,8 @@ tasks:
       EDITOR_BIN: "{{.ROOT_DIR}}/momo-editor/bin/Release/net10.0-windows/publish"
       DATA: "{{.ROOT_DIR}}/dataset"
     preconditions:
-      - sh: '[ -f "{{.DATA}}/accent.mba" ]'
-        msg: "{{.DATA}}/accent.mba がありません（task accent:train で作ってください）"
+      - sh: '[ -f "{{.DATA}}/accent_basic.mba" ]'
+        msg: "{{.DATA}}/accent_basic.mba がありません（task accent:train で作ってください）"
     cmds:
       - rm -rf "{{.STAGE}}"
       - mkdir -p "{{.STAGE}}/bin" "{{.STAGE}}/data" "{{.STAGE}}/fonts" "{{.STAGE}}/licenses"
@@ -562,9 +562,9 @@ tasks:
       - cp "{{.EDITOR_BIN}}"/*.* "{{.STAGE}}/bin/"
       # 辞書類（single_character_dic.tsv / person_name_dic.tsv）は
       # .mbm に同梱されるため配布しない
-      - cp "{{.DATA}}/basic_data_7_compact.mbm"       "{{.STAGE}}/data/"
-      - cp "{{.DATA}}/basic_data_7.mbm"               "{{.STAGE}}/data/"
-      - cp "{{.DATA}}/accent.mba"                     "{{.STAGE}}/data/"
+      - cp "{{.DATA}}/braille_basic_medium.mbm"       "{{.STAGE}}/data/"
+      - cp "{{.DATA}}/braille_basic_large.mbm"               "{{.STAGE}}/data/"
+      - cp "{{.DATA}}/accent_basic.mba"                     "{{.STAGE}}/data/"
       - cp "{{.ROOT_DIR}}/LICENSE" "{{.STAGE}}/licenses/momo-LICENSE.txt"
       - >-
         cd momors && uv run --no-project tools/gen_rust_notices.py "{{.STAGE}}/licenses/rust-libraries.txt"
@@ -603,7 +603,7 @@ tasks:
       OUT: "{{.ROOT_DIR}}/dist"
       STAGE: "{{.ROOT_DIR}}/dist/speech/{{.NAME}}"
     preconditions:
-      - sh: '[ -f dataset/basic_data_7_compact.mbm ] && [ -f dataset/accent.mba ]'
+      - sh: '[ -f dataset/braille_basic_medium.mbm ] && [ -f dataset/accent_basic.mba ]'
         msg: "dataset にモデルがありません（task train と task accent:train で作ってください）"
     cmds:
       - task: speech:build
@@ -612,7 +612,7 @@ tasks:
       - mkdir -p "{{.STAGE}}/data" "{{.STAGE}}/sapi" "{{.STAGE}}/licenses"
       - cp momors/target/release/momo-speech.exe "{{.STAGE}}/"
       - cp momors/target/release/momors_sapi.dll momors/crates/momors-sapi/install.ps1 "{{.STAGE}}/sapi/"
-      - cp dataset/basic_data_7_compact.mbm dataset/accent.mba "{{.STAGE}}/data/"
+      - cp dataset/braille_basic_medium.mbm dataset/accent_basic.mba "{{.STAGE}}/data/"
       # メモ帳などで開けるように、BOM と CRLF を付ける。
       - >-
         uv run --no-project python -c "import sys, pathlib;
@@ -750,16 +750,16 @@ tasks:
       OUT: "{{.ROOT_DIR}}/dist/models"
       SRC: "{{.ROOT_DIR}}/dataset"
     sources:
-      - "{{.SRC}}/basic_data_7_compact.mbm"
-      - "{{.SRC}}/basic_data_7.mbm"
+      - "{{.SRC}}/braille_basic_medium.mbm"
+      - "{{.SRC}}/braille_basic_large.mbm"
     generates:
-      - "{{.OUT}}/basic_data_7_compact.mbm"
-      - "{{.OUT}}/basic_data_7.mbm"
+      - "{{.OUT}}/braille_basic_medium.mbm"
+      - "{{.OUT}}/braille_basic_large.mbm"
     cmds:
       - mkdir -p "{{.OUT}}"
-      - rm -f "{{.OUT}}/basic_data_4.mbm"
-      - cp "{{.SRC}}/basic_data_7_compact.mbm" "{{.OUT}}/"
-      - cp "{{.SRC}}/basic_data_7.mbm" "{{.OUT}}/"
+      - rm -f "{{.OUT}}"/basic_data_*.mbm
+      - cp "{{.SRC}}/braille_basic_medium.mbm" "{{.OUT}}/"
+      - cp "{{.SRC}}/braille_basic_large.mbm" "{{.OUT}}/"
 
   version:bump:
     desc: "Bump version across all components. Usage: task version:bump V=0.9.0"

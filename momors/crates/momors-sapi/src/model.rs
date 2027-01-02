@@ -12,9 +12,9 @@ use crate::engine::lock;
 use crate::register::module_path;
 
 /// 使うモデル（medium）。
-pub const DEFAULT: &str = "basic_data_7_compact.mbm";
+pub const DEFAULT: &str = "braille_basic_medium.mbm";
 /// アクセントのモデル。
-pub const ACCENT: &str = "accent.mba";
+pub const ACCENT: &str = "accent_basic.mba";
 
 /// モデル `name` の候補を、優先する順に返す。`name` が絶対パスなら、そのファイルだけ。
 ///

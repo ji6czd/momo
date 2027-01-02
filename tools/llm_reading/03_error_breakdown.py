@@ -47,7 +47,7 @@ def classify(
 def main() -> None:
     base = os.path.join(WORK, "frac_100")
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("--model", default=os.path.join(base, "basic_data_7.mbm"))
+    ap.add_argument("--model", default=os.path.join(base, "braille_basic_large.mbm"))
     ap.add_argument("--dict", default=os.path.join(base, "single_character_dic.tsv"))
     args = ap.parse_args()
 

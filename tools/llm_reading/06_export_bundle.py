@@ -6,7 +6,7 @@
 - fewshot.jsonl  LLM に見せる手本（train の短い文、正解スロットつき）
 - short.jsonl    dev の短い文（40字以下）: 正解スロット・w7 の読みと自信度
 - context.jsonl  dev の長い行（段落）の2文目以降: 同じ段落の前の文を文脈とし、その読み（w7）も添える
-- context_train.jsonl  同じものを train の段落から。basic_raw はほぼ1行1文で dev の段落は 43 行しか
+- context_train.jsonl  同じものを train の段落から。braille_basic_raw はほぼ1行1文で dev の段落は 43 行しか
                  ないので数を補う。w7 はこれらを学習済みなので w7 系の数字は参考にならないが、
                  LLM の「文脈あり 対 なし」の比較には使える（LLM はこのデータを見ていない）
 - probe.jsonl    確認用の文（probe_context.tsv）: 文脈とその読み（w7）、注目する語のスロット、期待値
@@ -231,7 +231,7 @@ def write_jsonl(path: str, rows: list[dict]) -> None:
 
 
 def main() -> None:
-    w7 = momors_py.Predictor(os.path.join(FRAC100, "basic_data_7.mbm"))
+    w7 = momors_py.Predictor(os.path.join(FRAC100, "braille_basic_large.mbm"))
     dev = load_dev()
     short_golds = [g for g in dev if len(g.text) <= 40]
     long_golds = [g for g in dev if len(g.text) > 40]
@@ -269,7 +269,7 @@ def main() -> None:
     shutil.copy(os.path.join(FRAC100, "single_character_dic.tsv"), bundle)
     meta = {
         "created": time.strftime("%Y-%m-%d %H:%M:%S"),
-        "w7": "work/frac_100/basic_data_7.mbm（train だけで学習）",
+        "w7": "work/frac_100/braille_basic_large.mbm（train だけで学習）",
         "counts": {
             "fewshot": len(fewshot),
             "short": len(short),

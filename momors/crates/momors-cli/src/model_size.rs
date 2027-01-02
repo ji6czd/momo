@@ -26,8 +26,8 @@ impl ModelSize {
 
     pub fn file_path(&self) -> &'static str {
         match self {
-            ModelSize::Medium => "basic_data_7_compact.mbm",
-            ModelSize::Large => "basic_data_7.mbm",
+            ModelSize::Medium => "braille_basic_medium.mbm",
+            ModelSize::Large => "braille_basic_large.mbm",
         }
     }
 }

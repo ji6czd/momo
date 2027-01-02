@@ -20,7 +20,7 @@ int8 で量子化する。float32 版とほぼ同じ結果になる（export_int
   vocab.txt                文字の語彙（1行1トークン）
   reference.jsonl          突き合わせ用。数文分の入力 id と、漢字位置の logit（float32 版の値）。
                            境界の出力があれば、全文字の境界の logit も
-  meta.json                書き出し元、学習に使った basic_raw.tsv のハッシュ、dev の一致率
+  meta.json                書き出し元、学習に使った braille_basic_raw.tsv のハッシュ、dev の一致率
                            （境界の出力があれば dev の境界の誤りと F1 も）
 work/onnx/momo-bert-<名前>.zip   配布用（GitHub のリリースに `gh release upload <tag>` で上げる）
   momo-bert/ の下に reading_bert.int8.onnx・labels.json・cands.json・vocab.txt・meta.json・NOTICE.txt・
@@ -28,9 +28,9 @@ work/onnx/momo-bert-<名前>.zip   配布用（GitHub のリリースに `gh rel
   元のモデルは Apache-2.0 なので、再配布にはライセンスの本文（LICENSE.txt）と、変更したことの
   表示（NOTICE.txt）を添える。
 
-meta.json の basic_raw_sha256 は、モデルを学習したときの basic_raw.tsv の SHA-256（改行コードは
-無視）。momo 本体の w7 と同じ basic_raw.tsv から作ったかを確かめるのに使う。書き出すときに
-今の dataset/basic_raw.tsv と比べ、違えば注意を出す。
+meta.json の basic_raw_sha256 は、モデルを学習したときの braille_basic_raw.tsv の SHA-256（改行コードは
+無視）。momo 本体の w7 と同じ braille_basic_raw.tsv から作ったかを確かめるのに使う。書き出すときに
+今の dataset/braille_basic_raw.tsv と比べ、違えば注意を出す。
 """
 
 import argparse
@@ -177,7 +177,7 @@ def write_zip(out: Path, name: str, with_f32: bool, base_model: str) -> Path:
 
 
 def data_provenance(src: Path) -> dict:
-    """微調整モデルの meta と、学習に使った basic_raw.tsv のハッシュ。今のファイルと違えば注意を出す。"""
+    """微調整モデルの meta と、学習に使った braille_basic_raw.tsv のハッシュ。今のファイルと違えば注意を出す。"""
     meta_path = src / "meta.json"
     finetune = (
         json.loads(meta_path.read_text(encoding="utf-8")) if meta_path.exists() else {}
@@ -186,12 +186,12 @@ def data_provenance(src: Path) -> dict:
     current = raw_digest()
     if trained is None:
         print(
-            "注意: 学習に使った basic_raw.tsv のハッシュがモデルに記録されていない"
+            "注意: 学習に使った braille_basic_raw.tsv のハッシュがモデルに記録されていない"
             "（記録を始める前のキットで学習したモデル）"
         )
     elif trained != current:
         print(
-            "注意: 学習に使った basic_raw.tsv と、今の dataset/basic_raw.tsv が違う"
+            "注意: 学習に使った braille_basic_raw.tsv と、今の dataset/braille_basic_raw.tsv が違う"
             f"（学習 {trained[:12]} / 今 {current[:12]}）"
         )
     return {

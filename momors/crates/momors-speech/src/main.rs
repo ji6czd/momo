@@ -8,10 +8,10 @@ use clap::Parser;
 use momors_core::{Predictor, PredictorConfig};
 
 /// 読みのモデル（medium）。
-const MODEL: &str = "basic_data_7_compact.mbm";
+const MODEL: &str = "braille_basic_medium.mbm";
 /// アクセントのモデル。
 #[cfg(feature = "koyori")]
-const ACCENT: &str = "accent.mba";
+const ACCENT: &str = "accent_basic.mba";
 
 /// 漢字かな交じり文を読み上げる。文を省略すると標準入力から 1 行ずつ読む。
 #[derive(Debug, Parser)]
@@ -147,7 +147,7 @@ mod voice {
         #[arg(long)]
         accent: Option<AccentArg>,
 
-        /// momo のアクセントのモデル（.mba）。省略すると、読みのモデルと同じ場所から accent.mba を探す
+        /// momo のアクセントのモデル（.mba）。省略すると、読みのモデルと同じ場所から accent_basic.mba を探す
         #[arg(long, value_name = "FILE")]
         accent_file: Option<PathBuf>,
 

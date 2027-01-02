@@ -5,6 +5,6 @@
 # BERT 読みモードのモデル（momo-bert-*.zip を展開したもの）
 momo-bert/
 *.txt
-basic_data.tsv
-# makedic が basic_data.tsv から作る（task createdata）。学習のときに .mbm の中へ入る
+braille_basic_data.tsv
+# makedic が braille_basic_data.tsv から作る（task createdata）。学習のときに .mbm の中へ入る
 single_character_dic.tsv

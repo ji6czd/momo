@@ -177,7 +177,7 @@ pub struct TraceResult {
 /// ```no_run
 /// use momors_core::PredictorConfig;
 ///
-/// let config = PredictorConfig::new("basic_data.mbm")
+/// let config = PredictorConfig::new("braille_basic_large.mbm")
 ///     .with_numeric_confidence_threshold(0.5);
 /// ```
 ///
@@ -1842,7 +1842,7 @@ impl<M: WeightModel> Predictor<M> {
         // 「々」の読みは本来「々」固有の性質ではなく直前の漢字の読みを機械的に
         // 引き継ぐだけなので、学習データに出た読み文字列を集めた辞書（データが
         // 増えるほど候補が膨らみ続け、未見の熟語は原理的に候補外になる）より、
-        // その場で確定読みから候補を作る方が構造的に正しい。basic_raw.tsv への
+        // その場で確定読みから候補を作る方が構造的に正しい。braille_basic_raw.tsv への
         // データ追加だけで対応できる従来の入力フローは変えない。
         if entry.ctype == CharType::Kanji && entry.cp == CHAR_NOMA {
             let (candidates, n) = self.noma_candidates(prev_read_label);

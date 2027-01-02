@@ -53,7 +53,11 @@ def _load_predictor(model: str) -> Predictor:
     if not use_bert:
         return Predictor.from_bundled(bundled)
     # from_bundled は BERT を受けないので、同梱の .mbm（Large）をパスで渡す。
-    mbm = Path(momors_py.__file__).parent / "basic_data_7.mbm"
+    # momors-py 0.15 までは basic_data_7.mbm という名前だった。
+    package = Path(momors_py.__file__).parent
+    mbm = package / "braille_basic_large.mbm"
+    if not mbm.exists():
+        mbm = package / "basic_data_7.mbm"
     return Predictor(str(mbm), bert=str(_BERT_DIR), bert_threads=_BERT_THREADS)
 
 

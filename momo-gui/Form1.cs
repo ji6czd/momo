@@ -39,7 +39,9 @@ public partial class MainForm : Form
     {
         InitializeComponent();
         // BERT は DLL が BERT 付きで、モデル（momo-bert/）が置いてあるときだけ選べる。
+        // 選べるなら、momo-editor と同じく初めから BERT にする（無ければ Large のまま）。
         rdoBert.Enabled = FindBertDir() is not null;
+        if (rdoBert.Enabled) rdoBert.Checked = true;
     }
 
     private void btnBrowseInput_Click(object sender, EventArgs e)
@@ -176,7 +178,7 @@ public partial class MainForm : Form
         if (predictor is null)
             return $"モデルの読み込みに失敗しました: {Path.GetFileName(modelPath)}";
         if (bertDir is not null && !predictor.SetBert(bertDir))
-            return $"BERT モデルの読み込みに失敗しました: {bertDir}";
+            return $"BERT モデルの読み込みに失敗しました: {bertDir}\nモデルで Large を選ぶと、BERT を使わずに変換できます。";
 
         using var translator = MomoFfi.CreateTranslator(
             MomoFfi.TableJapaneseGrade1,

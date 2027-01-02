@@ -108,6 +108,15 @@ explicit_exit = "⠤"
 "punct.jp.inline -> punct.jp.stop" = 0
 "punct.jp.inline -> punct.jp.pause" = 0
 "punct.jp.inline -> punct.jp.close" = 0
+# 半角の前後一マスの記号（=）も、全角の ＝ と同じにあける
+"* -> punct.latin.inline" = 1
+"punct.latin.inline -> *" = 1
+"punct.latin.inline -> punct.latin.inline" = 0
+"punct.jp.inline -> punct.latin.inline" = 0
+"punct.latin.inline -> punct.latin.close" = 0
+"punct.latin.inline -> punct.jp.stop" = 0
+"punct.latin.inline -> punct.jp.pause" = 0
+"punct.latin.inline -> punct.jp.close" = 0
 # 閉じた括弧のあとに開き括弧が続く場合は一マスあける
 "punct.jp.close -> punct.jp.open" = 1
 
@@ -379,11 +388,15 @@ classes = ["stop", "pause", "open", "close", "inline", "letter"]
 "＆" = { braille = "⠰⠯", back = false }
 "＊" = { braille = "⠰⠡", back = false }
 "／" = { braille = "⠌", class = "pause", back = false }
+# 数式では続けて書くが、ふつうの文章に出てくる = は数式でないことが多いので、前後をあける。
+# 学習データでは続けて書いておき、あけるのはこの表だけにする（あとで数式のモードを作れるように）。
+# 逆変換は、長音が続く ーー と同じ点字なので、どちらも戻さない
+"＝" = { braille = "⠒⠒", class = "inline", back = false }
 # ～ にはあえて class を付けない（2026-07-22 に pause から外した）。後ろをあけるかは
 # 文で違う（8時～17時 は続ける／あ～ そういうことか はあける）ので、読みのモデルが
 # 入れる語の切れ目に任せる。class で表からあきを入れると、データで直せなくなる
 "～" = "⠤⠤"
-"〜" = { braille = "⠤⠤", back = false }                   # U+301C WAVE DASH（Mac などから来る）。～ と同じく無分類
+"〜" = { braille = "⠤⠤", back = false }                     # U+301C WAVE DASH（Mac などから来る）。～ と同じく無分類
 "「" = { braille = "⠤", class = "open" }
 "」" = { braille = "⠤", class = "close" }
 "『" = { braille = "⠰⠤", class = "open" }
@@ -502,6 +515,7 @@ classes = ["stop", "pause", "open", "close", "inline", "letter"]
 "(" = { braille = "⠶", class = "open" }
 ")" = { braille = "⠶", class = "close" }
 "/" = { braille = "⠌", class = "pause" }
+"=" = { braille = "⠒⠒", class = "inline", back = false }    # 前後のあけ方と逆変換は、全角の ＝ と同じ
 # 全角（[table.punct.jp]）と同じ点字で書く半角の記号。逆変換は、~ のほかはこちらに戻す。
 # 2 セル以上の記号は、逆変換ではかなの中でも読む（1 セルのものは外来語の中だけ）
 "%" = { braille = "⠰⠏", class = "pause" }

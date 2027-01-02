@@ -589,6 +589,26 @@ mod tests {
     }
 
     #[test]
+    fn equal_sign_is_spaced_on_both_sides() {
+        // = は数式でなくふつうの文章で使うものとみて、半角も全角も前後を一マスあける。
+        // 原文の空白とは足し合わせず、句読点・閉じ括弧の前は続ける
+        let cases = [
+            ("ア=イ", "⠁⠀⠒⠒⠀⠃"),
+            ("ア＝イ", "⠁⠀⠒⠒⠀⠃"),
+            ("ア = イ", "⠁⠀⠒⠒⠀⠃"),
+            ("A=B", "⠰⠠⠁⠀⠒⠒⠀⠰⠠⠃"),
+            ("x=10", "⠰⠭⠀⠒⠒⠀⠼⠁⠚"),
+            ("ア=。", "⠁⠀⠒⠒⠲"),
+            ("（ア＝）", "⠶⠁⠀⠒⠒⠶"),
+            ("（ア=）", "⠶⠁⠀⠒⠒⠶"),
+        ];
+        for (src, want) in cases {
+            let r = conv().translate(src).unwrap();
+            assert_eq!(r.braille_text(), want, "{src}");
+        }
+    }
+
+    #[test]
     fn three_stop_marks_no_spaces() {
         // ！？！ の連続はすべて "stop -> stop" = 0。
         let r = conv().translate("！？！").unwrap();

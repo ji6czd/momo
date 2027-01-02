@@ -322,11 +322,12 @@ classes = ["stop", "pause", "open", "close", "inline", "letter"]
 "：" = { braille = "⠠⠤", class = "pause" }
 "％" = { braille = "⠰⠏", class = "pause" }
 "／" = { braille = "⠰⠌", class = "pause" }
+"＝" = { braille = "⠒⠒", class = "inline" }                  # 前後をあける（日本語１級の表と同じ）
 # ～ にはあえて class を付けない（2026-07-22 に pause から外した）。後ろをあけるかは
 # 文で違う（8時～17時 は続ける／あ～ そういうことか はあける）ので、読みのモデルが
 # 入れる語の切れ目に任せる。class で表からあきを入れると、データで直せなくなる
 "～" = "⠤⠤"
-"〜" = { braille = "⠤⠤", back = false }                   # U+301C WAVE DASH（Mac などから来る）。～ と同じく無分類
+"〜" = { braille = "⠤⠤", back = false }                     # U+301C WAVE DASH（Mac などから来る）。～ と同じく無分類
 "「" = { braille = "⠤", class = "open" }
 "」" = { braille = "⠤", class = "close" }
 "『" = { braille = "⠰⠤", class = "open" }

@@ -193,7 +193,7 @@ requires-dist = [
 
 [[package]]
 name = "momo-train"
-version = "0.15.1"
+version = "0.16.0"
 source = { editable = "../momo-train" }
 dependencies = [
     { name = "joblib" },

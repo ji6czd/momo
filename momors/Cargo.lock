@@ -545,7 +545,7 @@ checksum = "68354c5c6bd36d73ff3feceb05efa59b6acb7626617f4962be322a825e61f79a"
 
 [[package]]
 name = "momors-bert"
-version = "0.15.1"
+version = "0.16.0"
 dependencies = [
  "momors-core",
  "ort",
@@ -556,7 +556,7 @@ dependencies = [
 
 [[package]]
 name = "momors-braille"
-version = "0.14.10"
+version = "0.14.11"
 dependencies = [
  "serde",
  "thiserror",
@@ -579,7 +579,7 @@ dependencies = [
 
 [[package]]
 name = "momors-cli"
-version = "0.15.1"
+version = "0.16.0"
 dependencies = [
  "clap",
  "momors-bert",
@@ -591,7 +591,7 @@ dependencies = [
 
 [[package]]
 name = "momors-core"
-version = "0.15.1"
+version = "0.16.0"
 dependencies = [
  "byteorder",
  "memmap2",
@@ -601,7 +601,7 @@ dependencies = [
 
 [[package]]
 name = "momors-ffi"
-version = "0.15.1"
+version = "0.16.0"
 dependencies = [
  "cbindgen",
  "momors-bert",
@@ -613,7 +613,7 @@ dependencies = [
 
 [[package]]
 name = "momors-mobile"
-version = "0.15.1"
+version = "0.16.0"
 dependencies = [
  "momors-braille",
  "momors-core",
@@ -623,7 +623,7 @@ dependencies = [
 
 [[package]]
 name = "momors-pyo3"
-version = "0.15.1"
+version = "0.16.0"
 dependencies = [
  "momors-bert",
  "momors-braille",
@@ -633,7 +633,7 @@ dependencies = [
 
 [[package]]
 name = "momors-sapi"
-version = "0.15.1"
+version = "0.16.0"
 dependencies = [
  "momors-core",
  "momors-speech",
@@ -643,7 +643,7 @@ dependencies = [
 
 [[package]]
 name = "momors-speech"
-version = "0.15.1"
+version = "0.16.0"
 dependencies = [
  "cc",
  "clap",
@@ -653,7 +653,7 @@ dependencies = [
 
 [[package]]
 name = "momors-wasm"
-version = "0.15.1"
+version = "0.16.0"
 dependencies = [
  "js-sys",
  "momors-braille",

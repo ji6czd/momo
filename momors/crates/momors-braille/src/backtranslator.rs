@@ -1743,6 +1743,8 @@ mod tests {
         assert_eq!(t.back_translate("⠔⠔"), "※");
         assert_eq!(t.back_translate("⠐⠵"), "○");
         assert_eq!(t.back_translate("⠠⠤"), "：");
+        assert_eq!(t.back_translate("⠼⠋⠀⠰⠌⠌⠀⠼⠃"), "6 ÷2");
+        assert_eq!(t.back_translate("⠁⠰⠀⠌⠌"), "ア、ヤヤ"); // 、の後のヤヤは ÷ にしない
         // 途中で外れたら短いほうに戻る（ーー＋ア）
         assert_eq!(t.back_translate("⠒⠒⠁"), "ーーア");
     }

@@ -392,9 +392,11 @@ classes = ["stop", "pause", "open", "close", "inline", "letter"]
 # 学習データでは続けて書いておき、あけるのはこの表だけにする（あとで数式のモードを作れるように）。
 # 逆変換は、長音が続く ーー と同じ点字なので、どちらも戻さない
 "＝" = { braille = "⠒⠒", class = "inline", back = false }
-"＋" = { braille = "⠢", class = "inline", back = false }     # ＝ と同じにあける。？ と同じ点字なので、逆変換は ？ に戻す
-"−" = { braille = "⠤", class = "inline", back = false }     # U+2212 MINUS SIGN。引き算の記号。ハイフンの - は電話番号や MS-DOS に使うのであけない
-"－" = { braille = "⠤", back = false }     # U+FF0D 全角のハイフン。半角の - と同じく、電話番号などに使うのであけない
+"＋" = { braille = "⠢", class = "inline", back = false }   # ＝ と同じにあける。？ と同じ点字なので、逆変換は ？ に戻す
+"−" = { braille = "⠤", class = "inline", back = false }   # U+2212 MINUS SIGN。引き算の記号。ハイフンの - は電話番号や MS-DOS に使うのであけない
+"－" = { braille = "⠤", back = false }                     # U+FF0D 全角のハイフン。半角の - と同じく、電話番号などに使うのであけない
+"×" = { braille = "⠰⠡", class = "inline", back = false }  # * と同じ点字。逆変換は * に戻す
+"÷" = { braille = "⠰⠌⠌", class = "inline" }
 # ～ にはあえて class を付けない（2026-07-22 に pause から外した）。後ろをあけるかは
 # 文で違う（8時～17時 は続ける／あ～ そういうことか はあける）ので、読みのモデルが
 # 入れる語の切れ目に任せる。class で表からあきを入れると、データで直せなくなる
@@ -519,7 +521,7 @@ classes = ["stop", "pause", "open", "close", "inline", "letter"]
 ":" = "⠒"
 ";" = "⠆"
 "-" = "⠤"
-"+" = { braille = "⠢", class = "inline", back = false }     # = と同じにあける。? と同じ点字なので、逆変換は ? に戻す
+"+" = { braille = "⠢", class = "inline", back = false }  # = と同じにあける。? と同じ点字なので、逆変換は ? に戻す
 "(" = { braille = "⠶", class = "open" }
 ")" = { braille = "⠶", class = "close" }
 "/" = { braille = "⠌", class = "pause" }

@@ -396,7 +396,7 @@ classes = ["stop", "pause", "open", "close", "inline", "letter"]
 # 文で違う（8時～17時 は続ける／あ～ そういうことか はあける）ので、読みのモデルが
 # 入れる語の切れ目に任せる。class で表からあきを入れると、データで直せなくなる
 "～" = "⠤⠤"
-"〜" = { braille = "⠤⠤", back = false }                     # U+301C WAVE DASH（Mac などから来る）。～ と同じく無分類
+"〜" = { braille = "⠤⠤", back = false }                  # U+301C WAVE DASH（Mac などから来る）。～ と同じく無分類
 "「" = { braille = "⠤", class = "open" }
 "」" = { braille = "⠤", class = "close" }
 "『" = { braille = "⠰⠤", class = "open" }
@@ -416,6 +416,10 @@ classes = ["stop", "pause", "open", "close", "inline", "letter"]
 "“" = { braille = "⠐⠤", class = "open" }
 "”" = { braille = "⠤⠂", class = "close" }
 "…" = { braille = "⠂⠂⠂", class = "inline" }
+# 棒線。文章では「――」と2つ続けて書くことが多い（記号どうしの間はあけず、2つ分の点字が並ぶ）
+"―" = { braille = "⠤", class = "inline", back = false }    # U+2015 HORIZONTAL BAR
+"—" = { braille = "⠤", class = "inline", back = false }    # U+2014 EM DASH
+"─" = { braille = "⠤", class = "inline", back = false }    # U+2500 罫線（棒線の代わりに使われる）
 "＜" = { braille = "⠔⠔", class = "open", back = false }
 "＞" = { braille = "⠢⠢", class = "close", back = false }
 "①" = { braille = "⠶⠼⠁⠶", back = false }
@@ -503,7 +507,7 @@ classes = ["stop", "pause", "open", "close", "inline", "letter"]
 
 [table.punct.latin]
 # Spaces
-" " = "⠀"                                # 語境界スペース（ASCII 分岐で参照）
+" " = "⠀"                                                # 語境界スペース（ASCII 分岐で参照）
 " " = "⠀"
 "." = "⠲"
 "," = "⠄"
@@ -515,7 +519,7 @@ classes = ["stop", "pause", "open", "close", "inline", "letter"]
 "(" = { braille = "⠶", class = "open" }
 ")" = { braille = "⠶", class = "close" }
 "/" = { braille = "⠌", class = "pause" }
-"=" = { braille = "⠒⠒", class = "inline", back = false }    # 前後のあけ方と逆変換は、全角の ＝ と同じ
+"=" = { braille = "⠒⠒", class = "inline", back = false } # 前後のあけ方と逆変換は、全角の ＝ と同じ
 # 全角（[table.punct.jp]）と同じ点字で書く半角の記号。逆変換は、~ のほかはこちらに戻す。
 # 2 セル以上の記号は、逆変換ではかなの中でも読む（1 セルのものは外来語の中だけ）
 "%" = { braille = "⠰⠏", class = "pause" }

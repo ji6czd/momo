@@ -609,6 +609,23 @@ mod tests {
     }
 
     #[test]
+    fn dash_is_one_cell_per_character() {
+        // 棒線は 1 文字を 1 マスで書き、2 つ続けても一つの記号にまとめない
+        // （スクリーンリーダーで 1 文字ずつたどれるように）。前後は一マスあける
+        for dash in ["―", "—", "─"] {
+            let cases = [
+                (format!("ア{dash}イ"), "⠁⠀⠤⠀⠃"),
+                (format!("ア{dash}{dash}イ"), "⠁⠀⠤⠤⠀⠃"),
+                (format!("「ア{dash}{dash}」"), "⠤⠁⠀⠤⠤⠤"),
+            ];
+            for (src, want) in cases {
+                let r = conv().translate(&src).unwrap();
+                assert_eq!(r.braille_text(), want, "{src}");
+            }
+        }
+    }
+
+    #[test]
     fn three_stop_marks_no_spaces() {
         // ！？！ の連続はすべて "stop -> stop" = 0。
         let r = conv().translate("！？！").unwrap();

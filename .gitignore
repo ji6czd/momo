@@ -28,3 +28,7 @@ dist
 nvda/build/
 nvda/dist/
 nvda/**/__pycache__/
+
+# 手元だけで使うもの（学習データの候補を拾うスクリプトと、調べるときに使う文章）
+/dataset_mining/
+/samples/

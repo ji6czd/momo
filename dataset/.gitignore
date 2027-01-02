@@ -8,3 +8,5 @@ momo-bert/
 braille_basic_data.tsv
 # makedic が braille_basic_data.tsv から作る（task createdata）。学習のときに .mbm の中へ入る
 single_character_dic.tsv
+# 文章から拾った語の一覧（元の文章の一部が例として載る）
+mining_book*.tsv

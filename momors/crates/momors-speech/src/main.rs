@@ -8,7 +8,7 @@ use clap::Parser;
 use momors_core::{Predictor, PredictorConfig};
 
 /// 読みのモデル（medium）。
-const MODEL: &str = "braille_basic_medium.mbm";
+const MODEL: &str = momors_core::MEDIUM_MODEL_FILE;
 /// アクセントのモデル。
 #[cfg(feature = "koyori")]
 const ACCENT: &str = "accent_basic.mba";

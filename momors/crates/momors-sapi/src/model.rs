@@ -12,7 +12,7 @@ use crate::engine::lock;
 use crate::register::module_path;
 
 /// 使うモデル（medium）。
-pub const DEFAULT: &str = "braille_basic_medium.mbm";
+pub const DEFAULT: &str = momors_core::MEDIUM_MODEL_FILE;
 /// アクセントのモデル。
 pub const ACCENT: &str = "accent_basic.mba";
 

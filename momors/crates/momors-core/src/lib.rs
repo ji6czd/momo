@@ -49,6 +49,7 @@ mod float_model;
 mod kanji_number;
 mod loader;
 mod model;
+mod model_file;
 mod name_dict;
 mod normalize;
 mod numeric;
@@ -77,6 +78,7 @@ mod phase_probe;
 // ============================================================
 
 pub use error::{Error, Result};
+pub use model_file::{LARGE_MODEL_FILE, MEDIUM_MODEL_FILE, model_file_name};
 pub use prediction::{
     Contribution, DecisionSource, PredictionResult, Predictor, PredictorConfig, TraceResult,
     TraceRow, TraceSplit,

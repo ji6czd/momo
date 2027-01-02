@@ -331,7 +331,11 @@ pub extern "C" fn momo_predictor_new_w(
         Some(p) => p,
         None => return std::ptr::null_mut(),
     };
-    let mut config = PredictorConfig::new(std::path::Path::new(&model));
+    new_predictor(std::path::Path::new(&model), custom_dict_path)
+}
+
+fn new_predictor(model: &std::path::Path, custom_dict_path: *const u16) -> *mut PredictorHandle {
+    let mut config = PredictorConfig::new(model);
     if let Some(dict) = unsafe { lpwstr_to_string(custom_dict_path) } {
         config = config.with_custom_dict_path(std::path::Path::new(&dict));
     }
@@ -339,6 +343,29 @@ pub extern "C" fn momo_predictor_new_w(
         Ok(inner) => Box::into_raw(Box::new(PredictorHandle { inner })),
         Err(_) => std::ptr::null_mut(),
     }
+}
+
+/// モデルの名前から予測器を作る。`dir` は `.mbm` を置いたディレクトリ（SDK の `data`、
+/// インストール先なら環境変数 `MOMO_DATASET_DIR`）、`model` は `"large"`（標準）か `"medium"`
+/// （小さい版）。ファイル名は DLL が知っているので、呼び出し側で書かなくてよい。
+///
+/// `custom_dict_path` は [`momo_predictor_new_w`] と同じ（NULL なら辞書を使わない）。
+/// 失敗（知らない名前・ファイルが無いか不正・辞書の記法不正・`dir` か `model` が NULL）時は
+/// NULL を返す。BERT を使うときは、続けて [`momo_predictor_set_bert_w`] を呼ぶ。
+#[unsafe(no_mangle)]
+pub extern "C" fn momo_predictor_from_dir_w(
+    dir: *const u16,
+    model: *const u16,
+    custom_dict_path: *const u16,
+) -> *mut PredictorHandle {
+    let (Some(dir), Some(model)) = (unsafe { (lpwstr_to_string(dir), lpwstr_to_string(model)) })
+    else {
+        return std::ptr::null_mut();
+    };
+    let Some(file) = momors_core::model_file_name(&model) else {
+        return std::ptr::null_mut();
+    };
+    new_predictor(&std::path::Path::new(&dir).join(file), custom_dict_path)
 }
 
 /// カスタム辞書（フレーズ辞書）TSV を検証する。予測器を作らずに記法だけを確かめる。
@@ -2204,6 +2231,30 @@ mod tests {
         let handle = momo_predictor_new_w(model.as_ptr(), std::ptr::null());
         assert!(!handle.is_null(), "辞書 NULL でも予測器は作れること");
         momo_predictor_free(handle);
+    }
+
+    #[test]
+    fn predictor_from_dir_picks_the_model_by_name() {
+        let dir = std::env::temp_dir().join(format!("momo_ffi_test_models_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::copy(
+            fixture_model_path(),
+            dir.join(momors_core::LARGE_MODEL_FILE),
+        )
+        .unwrap();
+        let dir_w = wide(&dir.display().to_string());
+        let (large, medium, unknown) = (wide("large"), wide("medium"), wide("huge"));
+        let null = std::ptr::null();
+
+        let handle = momo_predictor_from_dir_w(dir_w.as_ptr(), large.as_ptr(), null);
+        assert!(!handle.is_null());
+        momo_predictor_free(handle);
+
+        assert!(momo_predictor_from_dir_w(dir_w.as_ptr(), medium.as_ptr(), null).is_null());
+        assert!(momo_predictor_from_dir_w(dir_w.as_ptr(), unknown.as_ptr(), null).is_null());
+        assert!(momo_predictor_from_dir_w(dir_w.as_ptr(), null, null).is_null());
+        assert!(momo_predictor_from_dir_w(null, large.as_ptr(), null).is_null());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

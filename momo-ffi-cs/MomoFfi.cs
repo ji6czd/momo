@@ -50,11 +50,21 @@ public static class MomoFfi
     // （Rust 側 momors_bert::DEFAULT_DIR_NAME、CLI の --bert と一致させる）。
     public const string BertDirName = "momo-bert";
 
+    // モデルの名前（CreatePredictorFromDir に渡す。Rust 側 momors_core::model_file_name と一致させる）。
+    public const string ModelLarge = "large";    // 標準
+    public const string ModelMedium = "medium";  // 小さい版
+
     // ---- 予測器（漢字かな交じり文 → かな） ----
 
     [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
     static extern nint momo_predictor_new_w(
         [MarshalAs(UnmanagedType.LPWStr)] string modelPath,
+        [MarshalAs(UnmanagedType.LPWStr)] string? customDictPath);
+
+    [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
+    static extern nint momo_predictor_from_dir_w(
+        [MarshalAs(UnmanagedType.LPWStr)] string dir,
+        [MarshalAs(UnmanagedType.LPWStr)] string model,
         [MarshalAs(UnmanagedType.LPWStr)] string? customDictPath);
 
     [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
@@ -884,6 +894,27 @@ public static class MomoFfi
         }
         catch (DllNotFoundException) { _dllAvailable = false; return null; }
         catch (EntryPointNotFoundException) { _dllAvailable = false; return null; }
+    }
+
+    /// <summary>
+    /// モデルの名前を指定して予測器を作る。ファイル名は DLL が知っているので、書かなくてよい。
+    /// 呼び出し側が Dispose すること。知らない名前・読み込み失敗・DLL 不在・古い DLL で関数が無いときは null。
+    /// </summary>
+    /// <param name="dir">.mbm を置いたフォルダ（SDK の data、環境変数 MOMO_DATASET_DIR など）。</param>
+    /// <param name="model"><see cref="ModelLarge"/> か <see cref="ModelMedium"/>。</param>
+    /// <param name="customDictPath"><see cref="CreatePredictor"/> と同じ。</param>
+    public static PredictorHandle? CreatePredictorFromDir(
+        string dir, string model = ModelLarge, string? customDictPath = null)
+    {
+        if (_dllAvailable == false) return null;
+        try
+        {
+            var ptr = momo_predictor_from_dir_w(dir, model, customDictPath);
+            _dllAvailable = true;
+            return ptr == nint.Zero ? null : new PredictorHandle(ptr);
+        }
+        catch (DllNotFoundException) { _dllAvailable = false; return null; }
+        catch (EntryPointNotFoundException) { return null; }
     }
 
     /// <summary>

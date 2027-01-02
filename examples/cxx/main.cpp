@@ -64,12 +64,15 @@ void put_int(int n) {
 
 void put_endl() { put(u"\n"); }
 
-const uint16_t* model_path = (const uint16_t*)u"model.mbm";
+// モデル（.mbm）のあるフォルダ。SDK では data。SDK のフォルダで実行するか、ここを書き換える。
+const uint16_t* data_dir = (const uint16_t*)u"data";
+// "large"（標準）か "medium"（小さい版）
+const uint16_t* model_name = (const uint16_t*)u"large";
 const uint16_t* src_text = (const uint16_t*)u"日本語のテキストを入力します。";
 
 int main() {
   set_console();
-  PredictorHandle* predictor = momo_predictor_new_w(model_path, nullptr);
+  PredictorHandle* predictor = momo_predictor_from_dir_w(data_dir, model_name, nullptr);
   if (!predictor) {
     std::cerr << "Failed to create predictor." << std::endl;
     return 1;

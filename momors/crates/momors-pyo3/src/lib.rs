@@ -242,8 +242,8 @@ impl Predictor {
         numeric_threshold: f32,
     ) -> PyResult<Self> {
         let model_file = match model {
-            "medium" => "braille_basic_medium.mbm",
-            "large" => "braille_basic_large.mbm",
+            "medium" => momors_core::MEDIUM_MODEL_FILE,
+            "large" => momors_core::LARGE_MODEL_FILE,
             "small" => {
                 return Err(PyValueError::new_err(
                     "the \"small\" model was removed in 0.16.0; use \"medium\", \

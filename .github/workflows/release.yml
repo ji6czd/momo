@@ -212,7 +212,7 @@ jobs:
       - name: Build Windows installer
         run: task dist:msi
 
-      # インストールせずに使える、音声だけの ZIP。
+      # 音声だけを使う人のための ZIP（momo-speech と SAPI 5 の音声）。
       - name: Package momo-speech
         run: task dist:speech
 

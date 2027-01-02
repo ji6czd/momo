@@ -168,9 +168,10 @@ MOMO_DATASET_DIR=dataset momors/target/release/momo-speech --speed 2 -o out.wav 
   あります。そのためリポジトリには含めていません。ビルドしたものを配布するときに添えるものは
   [NOTICE.md](momors/crates/momors-speech/NOTICE.md) にあります。
 
-### インストールせずに使える ZIP（Windows）
+### 音声だけの ZIP（Windows）
 
-`momo-speech`・モデル・説明書・権利表示をまとめた ZIP を `dist/` に作ります。展開すればそのまま使えます。
+`momo-speech`・SAPI 5 の音声・モデル・説明書・権利表示をまとめた ZIP を `dist/` に作ります。点訳ツールが要らない人向けです。
+`momo-speech` は、展開すればそのまま使えます。SAPI 5 の音声は、`install-voice.cmd` で登録し、`uninstall-voice.cmd` で外します。
 説明書の元は [README-windows.txt](momors/crates/momors-speech/README-windows.txt) です。
 
 ```bash
@@ -181,12 +182,13 @@ task dist:speech
 
 NVDA など、SAPI 5 に対応した 64 ビットのソフトから「Momo Koyori」という音声で使えます。
 読みのモデルは、`momo` コマンドと同じく環境変数 `MOMO_DATASET_DIR` のフォルダーにあるものを使います。
-そこに無いか、読み込めないときは、インストール済みの MOMO（`C:\Program Files\Momo\data`）のものを使います。
+そこに無いか、読み込めないときは、音声と一緒に入れたもの、インストール済みの MOMO（`C:\Program Files\Momo\data`）のものの順に探します。
 
 アクセントのモデル `accent.mba` も同じ場所から探します。無ければ Koyori-TTS Nano の推定で話します。
 `task accent:train` で作れます（CPU で5分ほど。[説明](trainer/momo-accent-train/README.md)）。リポジトリには入れていません。
 
-MOMO のインストーラで「音声 Momo Koyori」を選ぶと入ります。この音声で読ませたまま、新しい版に更新できます。
+MOMO のインストーラで「音声 Momo Koyori」を選ぶか、上の ZIP の `install-voice.cmd` を実行すると入ります。
+インストーラの音声が入っていれば、`install-voice.cmd` は何も変更しません。インストーラなら、この音声で読ませたまま、新しい版に更新できます。
 アンインストールするときは声が止まるので、先に読み上げソフトの音声を別のものに切り替えてください。
 声が止まってしまったときは、読み上げソフトで別の音声に切り替えてから Momo Koyori に戻すと、声が出るようになります。
 
@@ -197,8 +199,9 @@ task sapi:install     # ビルドして入れる（管理者権限の確認が�
 task sapi:uninstall   # 外す
 ```
 
-- DLL は `C:\Program Files\MomoKoyori` に入ります。入れ直した後は、読み上げソフトを起動し直してください。
-- 音声の登録は1つだけなので、インストーラの音声と両方を入れると、後に入れた方が使われます。
+- 配布用の ZIP と同じものを作り、DLL とモデルを `C:\Program Files\MomoKoyori` に入れます（`task train` と
+  `task accent:train` で作ったモデルが要ります）。入れ直した後は、読み上げソフトを起動し直してください。
+- 音声の登録は1つだけなので、インストーラの音声が入っていても、開発中のものに切り替わります。
   インストーラの音声に戻すときは、`task sapi:uninstall` のあと、インストーラをもう一度実行して「修復」を選びます。
 - 速さ 0（NVDA では 50%）が `momo-speech` の既定（1.5 倍）です。10 で約 4 倍になります。
 - モデルは medium です。変えるときは、レジストリの

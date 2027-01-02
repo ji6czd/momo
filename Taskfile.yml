@@ -217,12 +217,12 @@ tasks:
         --config 'target.x86_64-pc-windows-msvc.rustflags=["-Ctarget-feature=+crt-static"]'
 
   sapi:install:
-    # 登録に管理者権限が要るので、確認の画面（UAC）が出る。
-    desc: Install the SAPI 5 voice "Momo Koyori" on this PC (needs MOMO and administrator rights)
+    # 登録に管理者権限が要るので、確認の画面（UAC）が出る。配布用の ZIP と同じものを入れる。
+    desc: Install the SAPI 5 voice "Momo Koyori" on this PC (needs administrator rights)
     platforms: [windows]
-    deps: [sapi:build]
     cmds:
-      - pwsh -NoProfile -File momors/crates/momors-sapi/install.ps1
+      - task: dist:speech
+      - pwsh -NoProfile -File dist/speech/*/sapi/install.ps1 -Force
 
   sapi:uninstall:
     desc: Remove the SAPI 5 voice "Momo Koyori"
@@ -592,8 +592,9 @@ tasks:
         cmd: cp "{{.SPEECH}}/vendor/koyori-nano/{{.ITEM}}" "{{.OUT}}/Koyori-TTS-Nano/{{.ITEM}}"
 
   dist:speech:
-    # インストールせずに使う人のためのもの。SAPI 5 の音声はインストーラに入れる。
-    desc: Create a ready-to-run ZIP of momo-speech (Windows) in dist/
+    # 点訳ツールが要らず、音声だけを使う人のためのもの。momo-speech は展開すれば動き、SAPI 5 の音声は
+    # install-voice.cmd で登録する。
+    desc: Create a ZIP of momo-speech and the SAPI 5 voice "Momo Koyori" (Windows) in dist/
     platforms: [windows]
     vars:
       VERSION:
@@ -604,11 +605,13 @@ tasks:
     preconditions:
       - sh: '[ -f dataset/basic_data_7_compact.mbm ] && [ -f dataset/accent.mba ]'
         msg: "dataset にモデルがありません（task train と task accent:train で作ってください）"
-    deps: [speech:build]
     cmds:
+      - task: speech:build
+      - task: sapi:build
       - rm -rf "{{.OUT}}/speech"
-      - mkdir -p "{{.STAGE}}/data" "{{.STAGE}}/licenses"
+      - mkdir -p "{{.STAGE}}/data" "{{.STAGE}}/sapi" "{{.STAGE}}/licenses"
       - cp momors/target/release/momo-speech.exe "{{.STAGE}}/"
+      - cp momors/target/release/momors_sapi.dll momors/crates/momors-sapi/install.ps1 "{{.STAGE}}/sapi/"
       - cp dataset/basic_data_7_compact.mbm dataset/accent.mba "{{.STAGE}}/data/"
       # メモ帳などで開けるように、BOM と CRLF を付ける。
       - >-
@@ -616,8 +619,15 @@ tasks:
         text = pathlib.Path(sys.argv[1]).read_text(encoding='utf-8');
         pathlib.Path(sys.argv[2]).write_text(text, encoding='utf-8-sig', newline=chr(13) + chr(10))"
         momors/crates/momors-speech/README-windows.txt "{{.STAGE}}/README.txt"
+      # コマンドプロンプトが正しく読めるように、CRLF にする（BOM は付けない）。
+      - for: [install-voice.cmd, uninstall-voice.cmd]
+        cmd: >-
+          uv run --no-project python -c "import sys, pathlib;
+          text = pathlib.Path(sys.argv[1]).read_text(encoding='utf-8');
+          pathlib.Path(sys.argv[2]).write_text(text, encoding='utf-8', newline=chr(13) + chr(10))"
+          "momors/crates/momors-sapi/{{.ITEM}}" "{{.STAGE}}/{{.ITEM}}"
       - cp LICENSE "{{.STAGE}}/licenses/momo-LICENSE.txt"
-      - cd momors && uv run --no-project tools/gen_rust_notices.py "{{.STAGE}}/licenses/rust-libraries.txt" -p momors-speech --features koyori
+      - cd momors && uv run --no-project tools/gen_rust_notices.py "{{.STAGE}}/licenses/rust-libraries.txt" -p momors-speech -p momors-sapi --features momors-sapi/koyori
       - task: koyori:licenses
         vars:
           OUT: "{{.STAGE}}/licenses/MomoKoyori"

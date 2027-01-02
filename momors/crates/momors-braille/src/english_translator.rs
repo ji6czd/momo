@@ -20,8 +20,8 @@
 //!
 //! - **セル数最小化と優先順位（§10.10）**: 語を DP で分割し、総セル数が最小になる縮約の組を
 //!   選ぶ。同数なら種類の優先順位（be/con/dis > strong > lower > 頭字符・尾字符。
-//!   [`Self::preference`]）。`bear` は `⠃⠂⠗`（ea）ではなく `⠃⠑⠜`（ar）。
-//! - **位置プリミティブ [`Position`]**: 縮約は複数の位置（always / noninitial / initial /
+//!   `preference`）。`bear` は `⠃⠂⠗`（ea）ではなく `⠃⠑⠜`（ar）。
+//! - **位置プリミティブ `Position`**: 縮約は複数の位置（always / noninitial / initial /
 //!   medial / wordsign）を持ち、いずれかが語中の現在位置で満たされれば適用。
 //!   `wordsign` は単独で1語のとき、`initial` は語頭＋後続文字、`medial` は両側が文字、など。
 //! - **standing alone（§2.6）**: 空白・ハイフン・ダッシュに挟まれること。決められた約物
